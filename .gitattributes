@@ -1,0 +1,9 @@
+* text=auto
+*.cs text
+*.csproj text
+*.md text eol=lf
+*.ps1 text eol=crlf
+*.svg text eol=lf
+*.ico binary
+*.png binary
+*.exe binary

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.5" y2="1">
+      <stop stop-color="#2b364c"/><stop offset="1" stop-color="#181e2b"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#b6dcff"/><stop offset="0.5" stop-color="#8cb8f5"/><stop offset="1" stop-color="#638fe3"/>
+    </linearGradient>
+    <linearGradient id="satellite" x1="0" y1="0" x2="0.6" y2="1">
+      <stop stop-color="#75efd0"/><stop offset="1" stop-color="#35b5a1"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="60" fill="url(#tile)" stroke="#424f64" stroke-width="1.5"/>
+  <path d="M195.29 112.71 A70 70 0 1 1 148.47 64.06" fill="none" stroke="#0d1422" stroke-opacity="0.42" stroke-width="23" stroke-linecap="round"/>
+  <path d="M195.29 108.71 A70 70 0 1 1 148.47 61.06" fill="none" stroke="url(#ring)" stroke-width="19" stroke-linecap="round"/>
+  <circle cx="177.50" cy="78.50" r="16.5" fill="#222c3e"/>
+  <circle cx="177.50" cy="78.50" r="12.5" fill="url(#satellite)"/>
+</svg>
