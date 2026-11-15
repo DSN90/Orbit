@@ -1,5 +1,6 @@
 using System.Text.Json;
-using DeskHider.SessionMonitoring;
+using Orbit;
+using Orbit.SessionMonitoring;
 
 int checks = 0;
 void Check(bool condition, string description)
@@ -67,7 +68,7 @@ claude.Consume("""{"type":"assistant","generation_duration_ms":1000,"message":{"
 claude.Consume("""{"type":"assistant","message":{"id":"message-5","usage":{"input_tokens":100,"output_tokens":60}}}""");
 Check(claude.Snapshot().OutputTokensPerSecond == null, "A request without timing must not inherit the previous request speed.");
 
-string temporary = Path.Combine(Path.GetTempPath(), "DeskHider-MonitorChecks-" + Guid.NewGuid().ToString("N"));
+string temporary = Path.Combine(Path.GetTempPath(), "Orbit-MonitorChecks-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(temporary);
 try
 {
@@ -141,7 +142,64 @@ rotation.Configure(new[] { FloatingMetric.Context }, 1, TimeSpan.FromSeconds(75)
 Check(!rotation.Advance(TimeSpan.FromSeconds(100), false) && rotation.Current == FloatingMetric.Context, "One checked field remains stable without redundant animation.");
 rotation.Configure(Array.Empty<FloatingMetric>(), 5, TimeSpan.FromSeconds(100));
 Check(rotation.Current == null && !rotation.Advance(TimeSpan.FromSeconds(110), false), "Unchecking all fields yields an empty state without indexing errors.");
-Console.WriteLine($"PASS: {checks} telemetry, foreground matching and floating-ball checks.");
+Check(!new Config().EnableScreenshotHistory && !new Config().AutoSaveScreenshots && !new Config().AutoStart && !new Config().AutoMinimizeWindows,
+    "New installs must not save screenshots, autostart or minimize apps without opting in.");
+var hostileConfig = JsonSerializer.Deserialize<Config>("""{"MinimizeDelaySeconds":-4,"ClickIntervalMs":0,"MemoryOptimizationIntervalSeconds":2147483647,"CornerRadius":-1,"Language":null,"Scenes":null,"AppSceneRules":null,"SessionFloatingBar":null,"ScreenshotFormat":null,"ScreenshotHotkeyKeys":null}""")!;
+hostileConfig.Normalize();
+Check(hostileConfig.MinimizeDelaySeconds == 1 && hostileConfig.ClickIntervalMs == 10 && hostileConfig.MemoryOptimizationIntervalSeconds == 600 && hostileConfig.CornerRadius == 1,
+    "Imported numeric values cannot escape supported UI and timer limits.");
+Check(hostileConfig.Scenes != null && hostileConfig.AppSceneRules != null && hostileConfig.SessionFloatingBar != null && hostileConfig.ScreenshotFormat == "PNG" && hostileConfig.Language == "中文",
+    "Null and unsupported imported fields recover safely.");
+Check(!LocalPathPolicy.IsLocalPath(@"\\server\share\sessions") && !LocalPathPolicy.IsLocalPath(@"\\?\UNC\server\share") && !LocalPathPolicy.IsLocalPath("//server/share") && !LocalPathPolicy.IsLocalPath("https://example.com") && !LocalPathPolicy.IsLocalPath("relative/path"),
+    "Network, device and relative input paths are rejected before access.");
+string securityDirectory = Path.Combine(Path.GetTempPath(), "Orbit-SecurityChecks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(securityDirectory);
+try
+{
+    var store = new ConfigStore(securityDirectory);
+    Check(store.Save(new Config { Language = "English" }) && store.Load().Language == "English", "Validated settings save and reload successfully.");
+    Check(store.Save(new Config { Language = "中文" }) && ConfigStore.Read(store.FilePath + ".lastgood").Language == "English", "The previous valid settings become the recovery copy.");
+    File.WriteAllText(store.FilePath, "{ broken JSON");
+    Check(store.Load().Language == "English", "Corrupt primary settings fall back to the last valid copy.");
+    Check(store.Save(new Config { Language = "中文" }) && ConfigStore.Read(store.FilePath + ".lastgood").Language == "English", "Saving after corruption must not replace good recovery data with broken JSON.");
+    File.Delete(store.FilePath);
+    Check(store.Load().Language == "English", "A missing primary also recovers from the saved copy.");
+    string oversized = Path.Combine(securityDirectory, "oversized.json");
+    using (var oversizedFile = File.Create(oversized)) oversizedFile.SetLength(ConfigStore.MaximumBytes + 1L);
+    bool rejected = false;
+    try { _ = ConfigStore.Read(oversized); } catch (InvalidDataException) { rejected = true; }
+    Check(rejected, "Oversized configuration is rejected before allocating its contents.");
+    Check(!Directory.EnumerateFiles(securityDirectory, "*.tmp").Any(), "Atomic settings writes leave no temporary files behind.");
+    string link = Path.Combine(securityDirectory, "redirected");
+    try
+    {
+        Directory.CreateSymbolicLink(link, Path.GetTempPath());
+        Check(!LocalPathPolicy.IsUnlinkedLocalPath(Path.Combine(link, "config.json")), "Symbolic-link redirection is rejected for private application data.");
+        Directory.Delete(link);
+    }
+    catch (IOException e) when ((e.HResult & 0xFFFF) == 1314)
+    { Console.WriteLine("SKIP: symbolic-link creation is unavailable without Windows developer mode or the required privilege."); }
+    using var localService = new SessionMonitorService();
+    var blocked = await localService.ScanAsync(new SessionMonitorOptions(@"\\server\share\codex", @"\\server\share\claude"));
+    Check(blocked.Sessions.Count == 0 && blocked.Sources.All(s => !s.Exists && s.Error!.Contains("network")), "Session discovery refuses network directories without probing them.");
+    string largeLog = Path.Combine(securityDirectory, "large.jsonl");
+    File.WriteAllText(largeLog, new string('x', 8 * 1024 * 1024 + 1) + "\n" + legacy + "\n");
+    var localOptions = new SessionMonitorOptions(securityDirectory, Path.Combine(securityDirectory, "missing"));
+    SessionScanResult bounded = await localService.ScanAsync(localOptions);
+    for (int i = 0; i < 4 && bounded.Sessions.Any(s => s.IsReadingHistory); i++) bounded = await localService.ScanAsync(localOptions);
+    Check(bounded.Sessions.Single().ParseErrors == 1 && bounded.Sessions.Single().TotalUsage?.Total == 1000, "Oversized JSONL lines are skipped and subsequent valid usage is still read.");
+}
+finally { Directory.Delete(securityDirectory, recursive: true); }
+var overflowParser = new SessionLogParser(AgentProvider.ClaudeCode, "overflow.jsonl");
+overflowParser.Consume("""{"type":"assistant","message":{"id":"huge","usage":{"input_tokens":9223372036854775807,"output_tokens":10}}}""");
+Check(overflowParser.Snapshot().ParseErrors == 1 && overflowParser.Snapshot().TotalUsage == null, "Overflowing usage values cannot produce wrapped token totals.");
+var limited = new SessionLogParser(AgentProvider.ClaudeCode, "limited.jsonl", trackingLimit: 2);
+for (int i = 0; i < 3; i++) limited.Consume(JsonSerializer.Serialize(new { type = "assistant", message = new { id = "id-" + i, usage = new { input_tokens = 10, output_tokens = 1 } } }));
+Check(limited.Snapshot().ReadError != null && limited.Snapshot().ContextRatio == null && FloatingMetricText.Value(FloatingMetric.TotalTokens, limited.Snapshot(), false).EndsWith('…'),
+    "Deduplication stops at a bounded memory limit and marks totals incomplete.");
+foreach (string pathArgument in args.Where(a => a.StartsWith("--reject-path=", StringComparison.Ordinal)))
+    Check(!LocalPathPolicy.IsUnlinkedLocalPath(pathArgument[14..]), "External redirected-path fixture must be rejected.");
+Console.WriteLine($"PASS: {checks} telemetry, floating-ball, configuration and security checks.");
 if (args.Contains("--live"))
 {
     string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

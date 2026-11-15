@@ -1,10 +1,11 @@
+param([string]$Dotnet = 'dotnet')
 $ErrorActionPreference = 'Stop'
 $repositoryDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$projectPath = Join-Path $repositoryDirectory 'DeskHider\DeskHider.csproj'
+$projectPath = Join-Path $repositoryDirectory 'Orbit\Orbit.csproj'
 $publishDirectory = Join-Path $repositoryDirectory 'artifacts\publish'
 $releaseDirectory = Join-Path $repositoryDirectory 'release'
 
-dotnet publish $projectPath -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o $publishDirectory
+& $Dotnet publish $projectPath -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=None -p:DebugSymbols=false -p:ContinuousIntegrationBuild=true -o $publishDirectory
 if ($LASTEXITCODE -ne 0) { throw 'Orbit publish failed.' }
 
 [System.IO.Directory]::CreateDirectory($releaseDirectory) | Out-Null
