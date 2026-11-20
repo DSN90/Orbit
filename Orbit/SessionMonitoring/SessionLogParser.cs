@@ -10,6 +10,8 @@ public sealed class SessionLogParser
     private readonly string _filePath;
     private readonly Dictionary<string, TokenUsage> _claudeMessages = new(StringComparer.Ordinal);
     private readonly HashSet<string> _turnMessages = new(StringComparer.Ordinal);
+    private readonly Guid _generation = Guid.NewGuid();
+    private readonly HashSet<string> _completed = new(StringComparer.Ordinal);
     private readonly HashSet<string> _compactIds = new(StringComparer.Ordinal);
     private string _sessionId = "", _project = "", _model = "";
     private TokenUsage? _total, _last;
@@ -60,6 +62,7 @@ public sealed class SessionLogParser
         ContextUsed = _context, ContextCapacity = _capacity ?? (capacityOverride > 0 ? capacityOverride : null),
         CapacityIsOverride = !_capacity.HasValue && capacityOverride > 0,
         ContextIsStale = _contextStale, OutputTokensPerSecond = _speed, SpeedSource = _speedSource,
+        CompletedTurns = _completed.Count, LogGeneration = _generation,
         Compactions = _compactions, AutomaticCompactions = _unknownCompactions == 0 ? _autoCompactions : null,
         ParseErrors = _parseErrors, IsSubagent = _isSubagent,
         ReadError = _limitReached ? "日志去重记录达到安全上限，用量不完整 / Tracking limit reached; usage is incomplete" : null
@@ -125,6 +128,8 @@ public sealed class SessionLogParser
         }
         if (eventType is "task_complete" or "task_completed" or "turn_completed")
         {
+            string id = FirstText(payload, "turn_id", "id");
+            Complete(id.Length > 0 ? id : (_turnStart ?? timestamp)?.ToString("O") ?? "");
             if (_turnStart.HasValue && timestamp.HasValue && _total != null && _speed == null)
             {
                 double seconds = (timestamp.Value - _turnStart.Value).TotalSeconds;
@@ -140,6 +145,7 @@ public sealed class SessionLogParser
     }
 
     private long? _lastRecordTotal;
+    private string _lastClaudeAssistant = "";
 
     private void ConsumeClaude(JsonElement root, string type, DateTimeOffset? timestamp)
     {
@@ -152,15 +158,20 @@ public sealed class SessionLogParser
         if (type == "system" && Text(root, "subtype") == "compact_boundary")
             RecordCompaction(root, Object(root, "compactMetadata"), timestamp);
 
+        if (type == "system" && Text(root, "subtype") == "turn_duration") Complete(_lastClaudeAssistant);
+
         JsonElement message = Object(root, "message");
         if (type == "user" && Bool(root, "isCompactSummary") != true && !IsToolResult(message))
         {
+            _lastClaudeAssistant = "";
             _turnMessages.Clear();
             _turnStart = timestamp;
             _speed = null;
             _speedSource = "";
         }
         if (type != "assistant") return;
+        _lastClaudeAssistant = FirstText(message, "id");
+        if (Text(message, "stop_reason") == "end_turn") Complete(_lastClaudeAssistant);
         JsonElement usage = Object(message, "usage");
         TokenUsage? current = ReadUsage(usage, claude: true);
         if (current == null) return;
@@ -185,6 +196,13 @@ public sealed class SessionLogParser
         _updated = timestamp ?? _updated;
         ReadCapacity(usage);
         ReadMeasuredSpeed(root, current);
+    }
+
+    private void Complete(string id)
+    {
+        if (id.Length == 0 || _completed.Contains(id)) return;
+        if (_completed.Count >= _trackingLimit) { _limitReached = true; return; }
+        _completed.Add(id);
     }
 
     private static bool IsToolResult(JsonElement message)

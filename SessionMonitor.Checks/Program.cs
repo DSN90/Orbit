@@ -199,6 +199,35 @@ Check(limited.Snapshot().ReadError != null && limited.Snapshot().ContextRatio ==
     "Deduplication stops at a bounded memory limit and marks totals incomplete.");
 foreach (string pathArgument in args.Where(a => a.StartsWith("--reject-path=", StringComparison.Ordinal)))
     Check(!LocalPathPolicy.IsUnlinkedLocalPath(pathArgument[14..]), "External redirected-path fixture must be rejected.");
+var noticeParser = new SessionLogParser(AgentProvider.Codex, "a");
+string done = """{"type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}""";
+noticeParser.Consume(done); noticeParser.Consume(done);
+Check(noticeParser.Snapshot().CompletedTurns == 1, "Mirrored explicit completion is counted once.");
+var cc = new SessionLogParser(AgentProvider.ClaudeCode, "b");
+cc.Consume("""{"type":"assistant","message":{"id":"tool","stop_reason":"tool_use"}}""");
+Check(cc.Snapshot().CompletedTurns == 0, "A tool request or inactivity is not an end of turn.");
+string end = """{"type":"assistant","message":{"id":"msg-2","stop_reason":"end_turn"}}""";
+cc.Consume(end); cc.Consume(end);
+Check(cc.Snapshot().CompletedTurns == 1, "Claude end_turn counts once even without usage.");
+string duration = """{"type":"system","subtype":"turn_duration"}""";
+cc.Consume(duration);
+Check(cc.Snapshot().CompletedTurns == 1, "Claude end_turn and matching turn_duration do not double count.");
+cc.Consume("""{"type":"assistant","message":{"id":"msg-3","stop_reason":null}}"""); cc.Consume(duration);
+Check(cc.Snapshot().CompletedTurns == 2, "Claude explicit turn_duration works when stop_reason was not logged.");
+var tracker = new SessionAlertTracker();
+var a = noticeParser.Snapshot() with { ContextCapacity = 100, ContextUsed = 50 };
+var b = cc.Snapshot();
+Check(tracker.Observe([a,b],70,90).Count == 0, "Initial history does not emit alerts.");
+a = a with { ContextUsed = 71 }; b = b with { CompletedTurns = b.CompletedTurns + 2, Compactions = 1 };
+var notices = tracker.Observe([a,b],70,90);
+Check(notices.Count == 3 && notices.Any(n => n.Kind == NoticeKind.Turn && n.Count == 2 && n.Provider == AgentProvider.ClaudeCode) && notices.Any(n => n.Kind == NoticeKind.Warning) && notices.Any(n => n.Kind == NoticeKind.Compact), "Simultaneous cross-session events retain their source and counts.");
+Check(tracker.Observe([a,b],70,90).Count == 0, "Polling identical snapshots stays silent.");
+a = a with { ContextUsed = 91 };
+Check(tracker.Observe([a,b],70,90).Single().Kind == NoticeKind.Critical, "Crossing the red threshold alerts once.");
+Check(tracker.Observe([a with {CompletedTurns = 4, IsReadingHistory = true},b],70,90).Count == 0 && tracker.Observe([a,b],70,90).Count == 0,"Incremental history reloading never replays alerts.");
+Check(tracker.Observe([a with {CompletedTurns = 5, LogGeneration = Guid.NewGuid()},b],70,90).Count == 0,"Replaced logs are rebaselined.");
+Check(tracker.Observe([a,b with {CompletedTurns = 5}],60,80).Count == 0,"Threshold edits cannot produce synthetic notices.");
+tracker.Reset(); Check(tracker.Observe([a,b],60,80).Count == 0,"Reopening the ball does not replay hidden events.");
 Console.WriteLine($"PASS: {checks} telemetry, floating-ball, configuration and security checks.");
 if (args.Contains("--live"))
 {

@@ -14,6 +14,7 @@ public sealed class FloatingBallDetailsForm : Form
     private readonly Button _monitor = new() { AutoSize = true };
     private readonly ToolTip _tips = new() { AutoPopDelay = 20000 };
     private readonly Dictionary<FloatingMetric, Label> _values = new();
+    private Label? _notices;
     private string _layoutKey = "";
 
     public FloatingBallDetailsForm(Action customize, Action openMonitor)
@@ -37,7 +38,7 @@ public sealed class FloatingBallDetailsForm : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    public void Render(string identity, SessionSnapshot? session, IReadOnlyList<FloatingMetric> fields, bool english, bool light, int fontSize, string detail)
+    public void Render(string identity, SessionSnapshot? session, IReadOnlyList<FloatingMetric> fields, bool english, bool light, int fontSize, string detail, string notices)
     {
         Text = english ? "Session details" : "会话详情";
         _heading.Text = identity + Environment.NewLine + (session?.SessionId ?? (english ? "Choose a session from the ball's right-click menu" : "右键小球选择会话"));
@@ -59,6 +60,9 @@ public sealed class FloatingBallDetailsForm : Form
             BackColor = light ? Color.FromArgb(245, 248, 252) : Color.FromArgb(24, 30, 43);
             ForeColor = light ? Color.FromArgb(30, 41, 59) : Color.FromArgb(230, 237, 247);
             int width = (int)Math.Round(390 * DeviceDpi / 96d);
+            _notices = new Label { AutoSize = true, Dock = DockStyle.Fill, MaximumSize = new Size(width - 40, 0), Padding = new Padding(4, 6, 4, 6) };
+            _rows.RowCount++; _rows.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _rows.Controls.Add(_notices, 0, 0); _rows.SetColumnSpan(_notices, 2);
             foreach (FloatingMetric field in fields)
             {
                 int row = _rows.RowCount++;
@@ -78,6 +82,11 @@ public sealed class FloatingBallDetailsForm : Form
                 Math.Min((int)((150 + Math.Max(1, fields.Count) * 43) * DeviceDpi / 96d), Math.Max(200, area.Height - 30)));
             _rows.ResumeLayout(true); ResumeLayout(true);
             AppTheme.Apply(this, light);
+        }
+        if (_notices != null)
+        {
+            _notices.Text = notices.Length == 0 ? "" : (english ? "Recent alerts" : "最近提醒") + Environment.NewLine + notices;
+            _notices.Visible = notices.Length > 0;
         }
         foreach (var (field, label) in _values)
         {

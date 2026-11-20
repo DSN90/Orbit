@@ -77,6 +77,14 @@ public sealed class FloatingBarCustomizationForm : Form
         light.CheckedChanged += (_, _) => { Settings.LightTheme = light.Checked; Apply(); };
         top.CheckedChanged += (_, _) => { Settings.TopMost = top.Checked; Apply(); };
         startup.CheckedChanged += (_, _) => { Settings.ShowOnStartup = startup.Checked; Apply(); };
+        var alerts = new CheckBox { AutoSize = true, Text = T("跨会话静默提醒", "Silent session alerts"), Checked = Settings.SessionAlerts };
+        var warn = new NumericUpDown { Minimum = 1, Maximum = _getConfig().SessionMonitorCriticalPercent - 1, Value = _getConfig().SessionMonitorWarningPercent, Width = 55 };
+        var critical = new NumericUpDown { Minimum = warn.Value + 1, Maximum = 100, Value = _getConfig().SessionMonitorCriticalPercent, Width = 55 };
+        appearance.SetFlowBreak(diameter, true);
+        appearance.Controls.AddRange(new Control[] { alerts, new Label { AutoSize = true, Text = T("黄线 %", "Warn %") }, warn, new Label { AutoSize = true, Text = T("红线 %", "Critical %") }, critical });
+        alerts.CheckedChanged += (_, _) => { Settings.SessionAlerts = alerts.Checked; Apply(); };
+        warn.ValueChanged += (_, _) => { _getConfig().SessionMonitorWarningPercent = (int)warn.Value; critical.Minimum = warn.Value + 1; Apply(); };
+        critical.ValueChanged += (_, _) => { _getConfig().SessionMonitorCriticalPercent = (int)critical.Value; warn.Maximum = critical.Value - 1; Apply(); };
         layout.Controls.Add(appearance, 0, 4); layout.SetColumnSpan(appearance, 2);
         layout.Controls.Add(_preview, 0, 5); layout.SetColumnSpan(_preview, 2);
         var notes = new Label { Text = T("小球按勾选顺序轮播，默认每 5 秒切换。左键点击展开全部已勾选指标，再点收起；拖动移动，右键设置。展开时暂停轮播，数据仍刷新。多个聊天共用同一窗口时请重新选择会话。* 为手动容量，≈ 为整轮平均，? 为未知压缩类型，… 为历史读取中。", "The ball cycles checked fields (default 5 seconds). Left-click to expand all checked metrics; click again to collapse. Drag to move; right-click for settings. Rotation pauses while expanded; data keeps refreshing. Re-select chats sharing a window. * = manual capacity; ≈ = turn average; ? = unknown trigger; … = loading."), AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 10) };

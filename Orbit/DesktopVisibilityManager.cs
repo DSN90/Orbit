@@ -5,7 +5,19 @@ namespace Orbit;
 public sealed class DesktopVisibilityManager
 {
     private bool _iconsHidden;
-    private bool _taskbarHiddenByApp;
+    private IntPtr _hiddenView;
+    private readonly HashSet<IntPtr> _hiddenBars = new();
+
+    private readonly Func<IntPtr> _findView;
+    private readonly Func<IEnumerable<IntPtr>> _taskbars;
+    private readonly Func<bool> _autoHide;
+    private readonly Func<IntPtr, bool> _visible;
+    private readonly Action<IntPtr, bool> _show;
+    public DesktopVisibilityManager() : this(FindDesktopView, Taskbars, IsTaskbarAutoHideEnabled,
+        NativeMethods.IsWindowVisible, (h, show) => NativeMethods.ShowWindow(h, show ? 8 : NativeMethods.SW_HIDE)) { }
+    internal DesktopVisibilityManager(Func<IntPtr> findView, Func<IEnumerable<IntPtr>> taskbars,
+        Func<bool> autoHide, Func<IntPtr, bool> visible, Action<IntPtr, bool> show)
+    { _findView = findView; _taskbars = taskbars; _autoHide = autoHide; _visible = visible; _show = show; }
 
     public bool IconsHidden => _iconsHidden;
 
@@ -27,7 +39,7 @@ public sealed class DesktopVisibilityManager
             var className = new System.Text.StringBuilder(128);
             NativeMethods.GetClassName(window, className, className.Capacity);
             string value = className.ToString();
-            if (value is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32")
+            if (value is "Progman" or "WorkerW")
             {
                 return true;
             }
@@ -41,51 +53,41 @@ public sealed class DesktopVisibilityManager
     }
 
     public bool Toggle(bool hideTaskbar)
-    {
-        IntPtr desktopView = FindDesktopView();
-        if (desktopView == IntPtr.Zero) return false;
-
-        _iconsHidden = !_iconsHidden;
-        NativeMethods.ShowWindow(desktopView, _iconsHidden ? NativeMethods.SW_HIDE : NativeMethods.SW_SHOW);
-
-        if (hideTaskbar)
-        {
-            SetTaskbarsVisible(!_iconsHidden);
-            _taskbarHiddenByApp = _iconsHidden;
-        }
-        else if (_taskbarHiddenByApp)
-        {
-            SetTaskbarsVisible(true);
-            _taskbarHiddenByApp = false;
-        }
-
-        return true;
-    }
+        => SetHidden(!_iconsHidden, hideTaskbar);
 
     public bool SetHidden(bool hidden, bool hideTaskbar)
     {
-        if (_iconsHidden == hidden)
-        {
-            SyncTaskbarPreference(hideTaskbar);
-            return true;
-        }
-        return Toggle(hideTaskbar);
+        if (!hidden) { Restore(); return true; }
+        IntPtr view = _findView();
+        if (view == IntPtr.Zero) return false;
+        if (!_iconsHidden && _visible(view))
+        { _show(view, false); _hiddenView = view; }
+        _iconsHidden = true;
+        SyncTaskbarPreference(hideTaskbar);
+        return true;
     }
 
     public void Restore()
     {
-        IntPtr desktopView = FindDesktopView();
-        if (desktopView != IntPtr.Zero) NativeMethods.ShowWindow(desktopView, NativeMethods.SW_SHOW);
-        if (_taskbarHiddenByApp) SetTaskbarsVisible(true);
+        if (_hiddenView != IntPtr.Zero && _findView() == _hiddenView) _show(_hiddenView, true);
+        _hiddenView = IntPtr.Zero;
+        RestoreTaskbars();
         _iconsHidden = false;
-        _taskbarHiddenByApp = false;
     }
 
     public void SyncTaskbarPreference(bool hideTaskbar)
     {
         if (!_iconsHidden) return;
-        SetTaskbarsVisible(!hideTaskbar);
-        _taskbarHiddenByApp = hideTaskbar;
+        if (!hideTaskbar || _autoHide()) { RestoreTaskbars(); return; }
+        foreach (var bar in _taskbars())
+            if (_visible(bar)) { _show(bar, false); _hiddenBars.Add(bar); }
+    }
+
+    private void RestoreTaskbars()
+    {
+        if (_hiddenBars.Count == 0) return;
+        foreach (var bar in _taskbars()) if (_hiddenBars.Contains(bar)) _show(bar, true);
+        _hiddenBars.Clear();
     }
 
     private static IntPtr FindDesktopView()
@@ -97,6 +99,9 @@ public sealed class DesktopVisibilityManager
         IntPtr found = IntPtr.Zero;
         NativeMethods.EnumWindows((window, _) =>
         {
+            var ownerClass = new System.Text.StringBuilder(32);
+            NativeMethods.GetClassName(window, ownerClass, ownerClass.Capacity);
+            if (ownerClass.ToString() != "WorkerW") return true;
             IntPtr candidate = NativeMethods.FindWindowEx(window, IntPtr.Zero, "SHELLDLL_DefView", null);
             if (candidate == IntPtr.Zero) return true;
             found = candidate;
@@ -105,16 +110,11 @@ public sealed class DesktopVisibilityManager
         return found;
     }
 
-    private static void SetTaskbarsVisible(bool visible)
+    private static IEnumerable<IntPtr> Taskbars()
     {
-        int command = visible ? NativeMethods.SW_SHOW : NativeMethods.SW_HIDE;
         IntPtr primary = NativeMethods.FindWindow("Shell_TrayWnd", null);
-        if (primary != IntPtr.Zero) NativeMethods.ShowWindow(primary, command);
-
+        if (primary != IntPtr.Zero) yield return primary;
         IntPtr next = IntPtr.Zero;
-        while ((next = NativeMethods.FindWindowEx(IntPtr.Zero, next, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
-        {
-            NativeMethods.ShowWindow(next, command);
-        }
+        while ((next = NativeMethods.FindWindowEx(IntPtr.Zero, next, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) yield return next;
     }
 }

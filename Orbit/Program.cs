@@ -6,7 +6,7 @@ static class Program
     ///  The main entry point for the application.
     /// </summary>
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => AppLogger.Error("UI", e.Exception);
@@ -16,18 +16,48 @@ static class Program
         };
         ApplicationConfiguration.Initialize();
 
-        // Only one Orbit instance may install the global input hooks.
-        using var mutex = new System.Threading.Mutex(true, "Orbit_SingleInstance", out bool createdNew);
-        if (!createdNew)
+        bool quiet = args.Contains("--startup", StringComparer.OrdinalIgnoreCase);
+        var options = new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = true };
+        using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, "Orbit_Activate", options);
+        using var mutex = new Mutex(true, "Orbit_SingleInstance", out bool first); // Keep compatibility with an older running instance.
+        if (!first)
         {
-            bool english = ConfigManager.Load().Language == "English";
-            AppDialog.Show(english ? "Orbit is already running. Open it from the system tray." : "星环已在运行中，请从托盘打开。", AppBrand.DisplayName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!quiet) { AllowExistingWindowToActivate(); activate.Set(); }
             return;
         }
-
-        // To customize application configuration such as set high DPI settings or default font,
-        // see https://aka.ms/applicationconfiguration.
         AppLogger.Info("Orbit started");
-        Application.Run(new MainForm());
+        using var form = new MainForm();
+        using var context = new ApplicationContext();
+        form.FormClosed += (_, _) => context.ExitThread();
+        _ = form.Handle;
+        var listener = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) =>
+        {
+            try { form.BeginInvoke(form.ShowMainWindow); } catch (InvalidOperationException) { }
+        }, null, Timeout.Infinite, false);
+        try
+        {
+            if (!quiet) form.ShowMainWindow();
+            form.RestoreStartupBall();
+            Application.Run(context);
+        }
+        finally { listener.Unregister(null); form.Cleanup(); }
+    }
+
+    private static void AllowExistingWindowToActivate()
+    {
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        foreach (var candidate in System.Diagnostics.Process.GetProcessesByName(current.ProcessName))
+        {
+            using (candidate)
+            {
+                try
+                {
+                    if (candidate.Id != current.Id && candidate.SessionId == current.SessionId &&
+                        string.Equals(candidate.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+                        NativeMethods.AllowSetForegroundWindow((uint)candidate.Id);
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            }
+        }
     }
 }

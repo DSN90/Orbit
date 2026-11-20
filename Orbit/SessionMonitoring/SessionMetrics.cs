@@ -33,6 +33,8 @@ public sealed record SessionSnapshot
     public bool ContextIsStale { get; init; }
     public double? OutputTokensPerSecond { get; init; }
     public string SpeedSource { get; init; } = "";
+    public Guid LogGeneration { get; init; }
+    public int CompletedTurns { get; init; }
     public int Compactions { get; init; }
     public int? AutomaticCompactions { get; init; }
     public int ParseErrors { get; init; }

@@ -14,6 +14,7 @@ internal static class StartupShortcut
         {
             var link = (IShellLinkW)instance;
             link.SetPath(executable);
+            link.SetArguments("--startup");
             link.SetWorkingDirectory(Path.GetDirectoryName(executable)!);
             link.SetDescription("Orbit - Desktop tools and session monitor");
             link.SetIconLocation(executable, 0);

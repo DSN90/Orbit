@@ -23,6 +23,20 @@ internal static class Program
             _ = ConfigStore.Read(ConfigManager.FilePath);
             Console.WriteLine("Migrated user configuration validated without modifying it.");
         }
+        nint view = 1, primary = 2, secondary = 3;
+        var visible = new HashSet<nint> { view, primary }; // second monitor already hidden
+        bool autoHide = false;
+        var desktop = new DesktopVisibilityManager(() => view, () => [primary, secondary], () => autoHide,
+            visible.Contains, (h, show) => { if (show) visible.Add(h); else visible.Remove(h); });
+        desktop.SetHidden(true, true);
+        Check(visible.Count == 0, "Wallpaper hides visible desktop and taskbars.");
+        desktop.Restore();
+        Check(visible.SetEquals([view, primary]), "Do not resurrect an already hidden secondary taskbar.");
+        visible.Remove(view); autoHide = true;
+        desktop.SetHidden(true, true); desktop.Restore();
+        Check(visible.SetEquals([primary]), "Preserve user-hidden icons and Windows automatic taskbar behavior.");
+        desktop.SetHidden(true, false); view = 4; desktop.Restore();
+        Check(!visible.Contains(view), "Do not reveal a replacement Explorer window.");
         var search = typeof(ConfigManager).Assembly.GetCustomAttribute<DefaultDllImportSearchPathsAttribute>();
         Check(search?.Paths == DllImportSearchPath.System32, "Native library loading is restricted to System32.");
         string folder = Path.Combine(Path.GetTempPath(), "Orbit-WindowsChecks-" + Guid.NewGuid().ToString("N"));
@@ -39,7 +53,7 @@ internal static class Program
             {
                 link = ((dynamic)shell).CreateShortcut(shortcut);
                 Check(string.Equals((string)((dynamic)link).TargetPath, executable, StringComparison.OrdinalIgnoreCase), "Native startup shortcut preserves special characters without shell interpretation.");
-                Check((string)((dynamic)link).Arguments == "" && (string)((dynamic)link).WorkingDirectory == folder, "Startup has no injected command arguments and uses the application directory.");
+                Check((string)((dynamic)link).Arguments == "--startup" && (string)((dynamic)link).WorkingDirectory == folder, "Startup uses only the fixed quiet-launch argument and uses the application directory.");
             }
             finally
             {

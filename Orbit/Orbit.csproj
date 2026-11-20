@@ -13,10 +13,11 @@
     <Description>桌面工具与 AI 会话监测</Description>
     <ApplicationIcon>Assets\Orbit.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="WindowsSecurity.Checks" />
     <EmbeddedResource Include="Assets\Orbit.ico" LogicalName="Orbit.AppIcon" />
     <EmbeddedResource Include="Assets\Orbit.png" LogicalName="Orbit.Logo" />
   </ItemGroup>

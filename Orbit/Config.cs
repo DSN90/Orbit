@@ -8,6 +8,7 @@ namespace Orbit;
 public class Config
 {
     // 行为设置
+    public bool MiddleClickWallpaperMode { get; set; }
     public bool AutoStart { get; set; } = false;
     public bool OnlyDesktopTrigger { get; set; } = true;
     public bool RightClickClassicMenu { get; set; } = true;

@@ -16,6 +16,12 @@ public sealed class FloatingSessionBar : Form
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly System.Windows.Forms.Timer _animationTimer = new() { Interval = 25 };
     private FloatingBallDetailsForm? _details;
+    private readonly SessionAlertTracker _alerts = new();
+    private readonly Queue<SessionNotice> _pending = new();
+    private readonly Queue<SessionNotice> _recent = new();
+    private SessionNotice? _notice;
+    private TimeSpan _until;
+    private int _noticeRevision;
     private FloatingMetric? _previousMetric;
     private TimeSpan _animationStart;
     private bool _dragged;
@@ -60,7 +66,7 @@ public sealed class FloatingSessionBar : Form
         VisibleChanged += (_, _) =>
         {
             if (Visible) { _timer.Start(); TickMonitor(); }
-            else { _timer.Stop(); _animationTimer.Stop(); _details?.Hide(); }
+            else { ResetAlerts(); _timer.Stop(); _animationTimer.Stop(); _details?.Hide(); }
         };
         Shown += (_, _) =>
         {
@@ -90,6 +96,7 @@ public sealed class FloatingSessionBar : Form
     {
         if (_customization is { IsDisposed: false } &&
             (!ReferenceEquals(_customizationConfig, Config) || _customizationLanguage != Config.Language)) _customization.Close();
+        if (!Settings.SessionAlerts) ResetAlerts();
         Text = T("星环 Orbit · 会话悬浮球", "Orbit · Session Ball");
         TopMost = Settings.TopMost;
         if (_details is { IsDisposed: false }) { _details.TopMost = TopMost; _details.Opacity = Math.Clamp(Settings.OpacityPercent, 50, 100) / 100d; }
@@ -114,6 +121,8 @@ public sealed class FloatingSessionBar : Form
     private void TickMonitor()
     {
         if (_lifetime.IsCancellationRequested) return;
+        if (!Visible) return;
+        AdvanceNotice();
         CaptureForegroundWindow();
         SelectSession();
         _rotation.Configure(Settings.VisibleFields, Settings.RotationIntervalSeconds, _clock.Elapsed);
@@ -151,6 +160,16 @@ public sealed class FloatingSessionBar : Form
             SessionScanResult result = await _service.ScanAsync(SessionMonitorPaths.Options(Config), _lifetime.Token);
             if (_lifetime.IsCancellationRequested || IsDisposed) return;
             _sessions = result.Sessions;
+            if (Visible && Settings.SessionAlerts)
+            {
+                foreach (var notice in _alerts.Observe(_sessions, Config.SessionMonitorWarningPercent, Config.SessionMonitorCriticalPercent))
+                {
+                    if (_pending.Count >= 8) _pending.Dequeue();
+                    if (_recent.Count >= 8) _recent.Dequeue();
+                    _pending.Enqueue(notice); _recent.Enqueue(notice); _noticeRevision++;
+                }
+                AdvanceNotice();
+            }
             _readError = string.Join("; ", result.Sources.Where(s => s.Error != null).Select(s => s.Error));
             SelectSession(); RenderBar();
         }
@@ -158,6 +177,27 @@ public sealed class FloatingSessionBar : Form
         catch (Exception e) { _readError = e.Message; if (!IsDisposed && !_lifetime.IsCancellationRequested) { _selected = null; RenderBar(); } }
         finally { _reading = false; _nextScan = DateTime.UtcNow.AddSeconds(2); }
     }
+
+    private void ResetAlerts()
+    {
+        _alerts.Reset(); _pending.Clear(); _recent.Clear(); _notice = null; _noticeRevision++;
+    }
+
+    private void AdvanceNotice()
+    {
+        if (_notice != null && _clock.Elapsed < _until) return;
+        if (_pending.TryDequeue(out var next))
+        { _notice = next; _until = _clock.Elapsed + TimeSpan.FromSeconds(3); _noticeRevision++; }
+        else if (_notice != null) { _notice = null; _noticeRevision++; }
+    }
+
+    private string NoticeText(SessionNotice n) => (n.Kind switch {
+        NoticeKind.Critical => T("上下文红线", "Critical"), NoticeKind.Warning => T("上下文黄线", "Warning"),
+        NoticeKind.Compact => T("已压缩", "Compacted"), _ => T("本轮完成", "Turn done")
+    }) + (n.Count > 1 ? $" ×{n.Count}" : "");
+
+    private string RecentNotices() => string.Join(Environment.NewLine, _recent.Reverse().Select(n =>
+        $"{NoticeText(n)} · {n.Project} · {n.Provider} · {n.SessionId[..Math.Min(8, n.SessionId.Length)]}"));
 
     private void SelectSession()
     {
@@ -181,6 +221,8 @@ public sealed class FloatingSessionBar : Form
                     ? Settings.PinnedSessionPath : SessionSelectionState.CurrentFilePath;
                 _selected = _sessions.FirstOrDefault(s => s.FilePath.Equals(path, StringComparison.OrdinalIgnoreCase));
                 _reason = Settings.FollowMode == FloatingSessionMode.Pinned ? "pinned" : "selected";
+                if (path.Length == 0 && Settings.FollowMode == FloatingSessionMode.Selected)
+                { _selected = _sessions.FirstOrDefault(s => !s.IsSubagent); _reason = "latest"; }
                 break;
         }
     }
@@ -189,7 +231,7 @@ public sealed class FloatingSessionBar : Form
     {
         string mode = _reason switch
         {
-            "pinned" => T("固定", "Pinned"), "bound" => T("窗口绑定", "Bound"),
+            "latest" => T("最近更新", "Latest update"), "pinned" => T("固定", "Pinned"), "bound" => T("窗口绑定", "Bound"),
             "id" or "project" => T("前台匹配", "Window match"), _ => T("所选", "Selected")
         };
         _identity = _selected == null ? _reason switch
@@ -199,7 +241,7 @@ public sealed class FloatingSessionBar : Form
             _ => T("等待所选会话", "Waiting for session")
         } : $"{(_selected.Provider == AgentProvider.Codex ? "Codex" : "Claude")} · {ShortProject(_selected)} · {mode}";
         var fields = Settings.VisibleFields;
-        string signature = $"{English}|{Settings.LightTheme}|{Settings.FontSize}|{Settings.Diameter}|{_identity}|{_selected?.FilePath}|{_selected?.UpdatedAt}|{_readError}|{_rotation.Index}|{_selected?.GetAlert(Config.SessionMonitorWarningPercent, Config.SessionMonitorCriticalPercent)}|" +
+        string signature = $"{_noticeRevision}|{English}|{Settings.LightTheme}|{Settings.FontSize}|{Settings.Diameter}|{_identity}|{_selected?.FilePath}|{_selected?.UpdatedAt}|{_readError}|{_rotation.Index}|{_selected?.GetAlert(Config.SessionMonitorWarningPercent, Config.SessionMonitorCriticalPercent)}|" +
             string.Join('|', fields.Select(f => $"{f}:{FloatingMetricText.Value(f, _selected, English)}"));
         if (_renderKey == signature) return;
         _renderKey = signature;
@@ -215,7 +257,7 @@ public sealed class FloatingSessionBar : Form
         if (_dragOrigin == null) KeepOnScreen();
         if (_details?.Visible == true)
         {
-            _details.Render(_identity, _selected, fields, English, Settings.LightTheme, Settings.FontSize, SessionDetails());
+            _details.Render(_identity, _selected, fields, English, Settings.LightTheme, Settings.FontSize, SessionDetails(), RecentNotices());
             PositionDetails();
         }
     }
@@ -230,14 +272,25 @@ public sealed class FloatingSessionBar : Form
         Color gradientTop = Settings.LightTheme ? Color.White : Color.FromArgb(43, 54, 76);
         using (var fill = new LinearGradientBrush(circle, gradientTop, BackColor, 90f)) g.FillEllipse(fill, circle);
         Color accent = ContextColor(_selected?.GetAlert(Config.SessionMonitorWarningPercent, Config.SessionMonitorCriticalPercent) ?? ContextAlert.Unknown);
+        if (_notice != null) accent = _notice.Kind switch { NoticeKind.Critical => AppTheme.Red, NoticeKind.Warning => AppTheme.Yellow, _ => AppTheme.Green };
         using (var track = new Pen(Settings.LightTheme ? Color.FromArgb(220, 228, 239) : Color.FromArgb(66, 79, 100), BallScale(3))) g.DrawEllipse(track, circle);
         using (var ring = new Pen(accent, BallScale(3)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            g.DrawArc(ring, circle, -90, (float)(360 * Math.Clamp(_selected?.ContextRatio ?? 0, 0, 1)));
+            g.DrawArc(ring, circle, -90, _notice != null ? 360 : (float)(360 * Math.Clamp(_selected?.ContextRatio ?? 0, 0, 1)));
         using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
         using var smallFont = new Font("Microsoft YaHei UI", Math.Max(7.5f, 8F * Settings.Diameter / 112f));
         using var muted = new SolidBrush(Settings.LightTheme ? Color.FromArgb(100, 116, 139) : Color.FromArgb(151, 170, 196));
         string provider = _selected == null ? AppBrand.Name : _selected.Provider == AgentProvider.Codex ? "Codex" : "Claude";
+        if (_notice != null) provider = _notice.Provider == AgentProvider.Codex ? "Codex" : "Claude";
         g.DrawString(provider, smallFont, muted, new RectangleF(BallScale(14), BallScale(15), Width - BallScale(28), BallScale(17)), center);
+        if (_notice != null)
+        {
+            using var brush = new SolidBrush(accent);
+            using var noticeFont = new Font(smallFont, FontStyle.Bold);
+            g.DrawString(NoticeText(_notice), noticeFont, brush, new RectangleF(BallScale(4), BallScale(32), Width - BallScale(8), BallScale(25)), center);
+            g.DrawString(_notice.Project.Length == 0 ? _notice.SessionId : _notice.Project, smallFont, muted, new RectangleF(BallScale(9), BallScale(56), Width - BallScale(18), BallScale(23)), center);
+            g.DrawString("+", smallFont, muted, new RectangleF(0, BallScale(84), Width, BallScale(15)), center);
+            return;
+        }
         GraphicsState clip = g.Save();
         g.SetClip(new Rectangle(BallScale(10), BallScale(34), Width - BallScale(20), BallScale(48)));
         double progress = _animationTimer.Enabled ? Math.Clamp((_clock.Elapsed - _animationStart).TotalMilliseconds / 220d, 0, 1) : 1;
@@ -322,7 +375,7 @@ public sealed class FloatingSessionBar : Form
         }
         _details.TopMost = TopMost;
         _details.Opacity = Opacity;
-        _details.Render(_identity, _selected, Settings.VisibleFields, English, Settings.LightTheme, Settings.FontSize, SessionDetails());
+        _details.Render(_identity, _selected, Settings.VisibleFields, English, Settings.LightTheme, Settings.FontSize, SessionDetails(), RecentNotices());
         PositionDetails();
         _details.Show(this);
         Invalidate();

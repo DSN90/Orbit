@@ -31,6 +31,9 @@ public partial class MainForm : Form
     private IntPtr _lastMiddleClickWindow = IntPtr.Zero;
     private HashSet<uint> _pressedKeys = new(); // 当前按下的键
     private RoundedCornerOverlay? _roundedCornerOverlay;
+    private readonly CheckBox _wallpaperOption = new() { AutoSize = true };
+    private readonly DesktopVisibilityManager _wallpaperDesktop = new();
+    private bool _wallpaperActive, _restoreBall;
     private CheckBox? _chkHideTaskbar;
     private CheckBox? _chkFixedCornerColor;
     private Button? _btnCornerColor;
@@ -89,12 +92,12 @@ public partial class MainForm : Form
         LoadConfigToUI();
 
         WireImmediateApplyEvents();
-        InitializeFeatureCenter();
+        // Session and history pages are created when first opened.
 
         // 应用配置
         ApplyConfig();
         StartAutomationTimer();
-        Shown += (_, _) => { if (_config.SessionFloatingBar?.ShowOnStartup == true) ShowFloatingBar(); };
+
     }
 
     private void InitializeTrayIcon()
@@ -172,8 +175,14 @@ public partial class MainForm : Form
         _notifyIcon.DoubleClick += (s, e) => ShowMainWindow();
     }
 
-    private void ShowMainWindow()
+    internal void RestoreStartupBall()
     {
+        if (_config.SessionFloatingBar?.ShowOnStartup == true) ShowFloatingBar();
+    }
+
+    internal void ShowMainWindow()
+    {
+        if (_featureCenter == null) InitializeFeatureCenter();
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -181,8 +190,8 @@ public partial class MainForm : Form
 
     private void ShowSessionMonitor()
     {
-        _featureCenter?.SelectSessionMonitor();
         ShowMainWindow();
+        _featureCenter?.SelectSessionMonitor();
     }
 
     private void InitializeFeatureCenter()
@@ -204,10 +213,18 @@ public partial class MainForm : Form
 
     private void ShowFloatingBar()
     {
+        if (_wallpaperActive) return;
         if (_floatingBar is null || _floatingBar.IsDisposed)
         {
             _floatingBar = new SessionMonitoring.FloatingSessionBar(() => _config, () => ConfigManager.Save(_config), ShowSessionMonitor);
-            _floatingBar.VisibleChanged += (_, _) => UpdateFloatingBarMenu();
+            _floatingBar.VisibleChanged += (_, _) =>
+            {
+                UpdateFloatingBarMenu();
+                if (_wallpaperActive || _restoringBall || _cleanupCompleted) return;
+                var settings = _config.SessionFloatingBar ??= new();
+                if (settings.ShowOnStartup != _floatingBar.Visible)
+                { settings.ShowOnStartup = _floatingBar.Visible; ConfigManager.Save(_config); }
+            };
         }
         _floatingBar.RefreshSettings();
         _floatingBar.Show();
@@ -218,10 +235,31 @@ public partial class MainForm : Form
     {
         if (_floatingBarMenuItem is null) return;
         bool visible = _floatingBar?.Visible == true;
+        _floatingBarMenuItem.Enabled = !_wallpaperActive;
         _floatingBarMenuItem.Checked = visible;
         bool english = _config.Language == "English";
         _floatingBarMenuItem.Text = english ? visible ? "Hide session ball" : "Show session ball" : visible ? "隐藏会话悬浮球" : "显示会话悬浮球";
     }
+
+    private void ToggleWallpaper()
+    {
+        if (_wallpaperActive) { LeaveWallpaper(); return; }
+        if (!_wallpaperDesktop.SetHidden(true, _config.HideTaskbarWithDesktop == true)) return;
+        _restoreBall = _floatingBar?.Visible == true;
+        _wallpaperActive = true;
+        if (_restoreBall) _floatingBar!.Hide();
+        UpdateFloatingBarMenu();
+    }
+
+    private void LeaveWallpaper()
+    {
+        _wallpaperDesktop.Restore();
+        _wallpaperActive = false;
+        if (_restoreBall && !_cleanupCompleted) { _restoringBall = true; try { ShowFloatingBar(); } finally { _restoringBall = false; } }
+        _restoreBall = false;
+        UpdateFloatingBarMenu();
+    }
+    private bool _restoringBall;
 
     private void ExitApplication()
     {
@@ -240,11 +278,13 @@ public partial class MainForm : Form
         ApplyMemoryOptimization();
         ApplyAutoClick();
         ApplyRoundedCornerMask();
-        _desktopVisibilityManager.SyncTaskbarPreference(_config.HideTaskbarWithDesktop == true);
+        if (_wallpaperActive && (!_config.EnableDesktopMiddleButtonSwitch || !_config.MiddleClickWallpaperMode)) LeaveWallpaper();
+        if (_wallpaperActive) _wallpaperDesktop.SyncTaskbarPreference(_config.HideTaskbarWithDesktop == true);
+        else _desktopVisibilityManager.SyncTaskbarPreference(_config.HideTaskbarWithDesktop == true);
         ScreenshotHistoryManager.CurrentConfig = _config;
 
         SceneConfig? activeScene = _config.Scenes.FirstOrDefault(scene => scene.Name == _config.ActiveSceneName);
-        if (activeScene != null && _appliedSceneName != activeScene.Name)
+        if (!_wallpaperActive && activeScene != null && _appliedSceneName != activeScene.Name)
         {
             _desktopVisibilityManager.SetHidden(activeScene.HideDesktopIcons, activeScene.HideTaskbar);
             _appliedSceneName = activeScene.Name;
@@ -407,6 +447,7 @@ public partial class MainForm : Form
                 {
                     BeginInvoke(() =>
                     {
+                        if (_config.MiddleClickWallpaperMode || _wallpaperActive) { ToggleWallpaper(); return; }
                         bool changed = _desktopVisibilityManager.Toggle(_config.HideTaskbarWithDesktop == true);
                         if (changed)
                         {
@@ -675,10 +716,11 @@ public partial class MainForm : Form
         }
     }
 
-    private void Cleanup()
+    internal void Cleanup()
     {
         if (_cleanupCompleted) return;
         _cleanupCompleted = true;
+        if (_wallpaperActive) LeaveWallpaper();
         _floatingBar?.Dispose();
 
         // 卸载钩子
@@ -731,6 +773,7 @@ public partial class MainForm : Form
 
         // 快捷键设置
         chkDesktopSwitch.Checked = _config.EnableDesktopMiddleButtonSwitch;
+        _wallpaperOption.Checked = _config.MiddleClickWallpaperMode;
         if (_chkHideTaskbar != null) _chkHideTaskbar.Checked = _config.HideTaskbarWithDesktop == true;
         chkAutoClick.Checked = _config.EnableMouseAutoClick;
         cmbAutoClickKey.Text = _config.AutoClickToggleKey;
@@ -788,6 +831,7 @@ public partial class MainForm : Form
 
         // 快捷键设置
         _config.EnableDesktopMiddleButtonSwitch = chkDesktopSwitch.Checked;
+        _config.MiddleClickWallpaperMode = _wallpaperOption.Checked;
         _config.HideTaskbarWithDesktop = _chkHideTaskbar?.Checked == true;
         _config.EnableMouseAutoClick = chkAutoClick.Checked;
         _config.AutoClickToggleKey = cmbAutoClickKey.Text;
@@ -1012,6 +1056,7 @@ public partial class MainForm : Form
     {
         var layout = CreateGroupLayout();
         AddFullRow(layout, chkDesktopSwitch);
+        AddFullRow(layout, _wallpaperOption);
         AddFullRow(layout, _chkHideTaskbar!);
         AddFullRow(layout, chkAutoClick);
         AddFullRow(layout, CreateFlowRow(lblAutoClickKey, cmbAutoClickKey, lblClickInterval, numClickInterval));
@@ -1141,6 +1186,7 @@ public partial class MainForm : Form
             }
         }
 
+        _wallpaperOption.Enabled = chkDesktopSwitch.Checked;
         if (_chkHideTaskbar != null) _chkHideTaskbar.Enabled = chkDesktopSwitch.Checked;
         if (_chkFixedCornerColor != null) _btnCornerColor!.Enabled = _chkFixedCornerColor.Checked;
     }
@@ -1148,6 +1194,7 @@ public partial class MainForm : Form
     private void ApplyUiChanges()
     {
         if (_loadingUi) return;
+        _wallpaperOption.Enabled = chkDesktopSwitch.Checked;
         if (_chkHideTaskbar != null) _chkHideTaskbar.Enabled = chkDesktopSwitch.Checked;
         if (_btnCornerColor != null) _btnCornerColor.Enabled = _chkFixedCornerColor?.Checked == true;
         SaveConfigFromUI();
@@ -1197,8 +1244,7 @@ public partial class MainForm : Form
     {
         try
         {
-            HandleIdleShowcase();
-            HandleAutomaticScenes();
+            if (!_wallpaperActive) { HandleIdleShowcase(); HandleAutomaticScenes(); }
             HandleFullscreenCornerMask();
         }
         catch
@@ -1308,6 +1354,7 @@ public partial class MainForm : Form
             _btnCornerColor.Text = english ? "Choose color" : "选择颜色";
 
         grpHotkeys.Text = english ? "Mouse and Hotkeys" : "快捷键功能";
+        _wallpaperOption.Text = english ? "Wallpaper mode: also hide the session ball" : "壁纸模式：同时隐藏会话悬浮球";
         chkDesktopSwitch.Text = english ? "Middle-click desktop to hide icons" : "启用桌面中键切换";
         if (_chkHideTaskbar != null)
             _chkHideTaskbar.Text = english ? "Hide Windows taskbar at the same time" : "同时隐藏 Windows 任务栏";

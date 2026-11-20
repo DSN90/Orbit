@@ -10,6 +10,7 @@
     <Compile Include="../Orbit/LocalPathPolicy.cs" Link="LocalPathPolicy.cs" />
     <Compile Include="../Orbit/Config.cs" Link="Config.cs" />
     <Compile Include="../Orbit/ConfigStore.cs" Link="ConfigStore.cs" />
+    <Compile Include="../Orbit/SessionMonitoring/SessionAlertTracker.cs" Link="SessionAlertTracker.cs" />
     <Compile Include="../Orbit/SessionMonitoring/SessionMetrics.cs" Link="SessionMetrics.cs" />
     <Compile Include="../Orbit/SessionMonitoring/FloatingBarSettings.cs" Link="FloatingBarSettings.cs" />
     <Compile Include="../Orbit/SessionMonitoring/SessionLogParser.cs" Link="SessionLogParser.cs" />

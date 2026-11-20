@@ -20,6 +20,7 @@ public sealed class FloatingBarSettings
     public int OpacityPercent { get; set; } = 95;
     public bool TopMost { get; set; } = true;
     public bool LightTheme { get; set; }
+    public bool SessionAlerts { get; set; } = true;
     public bool ShowOnStartup { get; set; }
     private int _diameter = 88;
     public int Diameter
