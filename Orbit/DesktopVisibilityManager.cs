@@ -5,19 +5,19 @@ namespace Orbit;
 public sealed class DesktopVisibilityManager
 {
     private bool _iconsHidden;
-    private IntPtr _hiddenView;
+    private IntPtr _hiddenIconList;
     private readonly HashSet<IntPtr> _hiddenBars = new();
 
-    private readonly Func<IntPtr> _findView;
+    private readonly Func<IntPtr> _findIconList;
     private readonly Func<IEnumerable<IntPtr>> _taskbars;
     private readonly Func<bool> _autoHide;
     private readonly Func<IntPtr, bool> _visible;
     private readonly Action<IntPtr, bool> _show;
-    public DesktopVisibilityManager() : this(FindDesktopView, Taskbars, IsTaskbarAutoHideEnabled,
+    public DesktopVisibilityManager() : this(FindDesktopIconList, Taskbars, IsTaskbarAutoHideEnabled,
         NativeMethods.IsWindowVisible, (h, show) => NativeMethods.ShowWindow(h, show ? 8 : NativeMethods.SW_HIDE)) { }
-    internal DesktopVisibilityManager(Func<IntPtr> findView, Func<IEnumerable<IntPtr>> taskbars,
+    internal DesktopVisibilityManager(Func<IntPtr> findIconList, Func<IEnumerable<IntPtr>> taskbars,
         Func<bool> autoHide, Func<IntPtr, bool> visible, Action<IntPtr, bool> show)
-    { _findView = findView; _taskbars = taskbars; _autoHide = autoHide; _visible = visible; _show = show; }
+    { _findIconList = findIconList; _taskbars = taskbars; _autoHide = autoHide; _visible = visible; _show = show; }
 
     public bool IconsHidden => _iconsHidden;
 
@@ -58,10 +58,10 @@ public sealed class DesktopVisibilityManager
     public bool SetHidden(bool hidden, bool hideTaskbar)
     {
         if (!hidden) { Restore(); return true; }
-        IntPtr view = _findView();
-        if (view == IntPtr.Zero) return false;
-        if (!_iconsHidden && _visible(view))
-        { _show(view, false); _hiddenView = view; }
+        IntPtr icons = _findIconList();
+        if (icons == IntPtr.Zero) return false;
+        if (!_iconsHidden && _visible(icons))
+        { _show(icons, false); _hiddenIconList = icons; }
         _iconsHidden = true;
         SyncTaskbarPreference(hideTaskbar);
         return true;
@@ -69,8 +69,8 @@ public sealed class DesktopVisibilityManager
 
     public void Restore()
     {
-        if (_hiddenView != IntPtr.Zero && _findView() == _hiddenView) _show(_hiddenView, true);
-        _hiddenView = IntPtr.Zero;
+        if (_hiddenIconList != IntPtr.Zero && _findIconList() == _hiddenIconList) _show(_hiddenIconList, true);
+        _hiddenIconList = IntPtr.Zero;
         RestoreTaskbars();
         _iconsHidden = false;
     }
@@ -90,11 +90,11 @@ public sealed class DesktopVisibilityManager
         _hiddenBars.Clear();
     }
 
-    private static IntPtr FindDesktopView()
+    internal static IntPtr FindDesktopIconList()
     {
         IntPtr progman = NativeMethods.FindWindow("Progman", null);
-        IntPtr view = NativeMethods.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
-        if (view != IntPtr.Zero) return view;
+        IntPtr icons = FindIconListInHost(progman, FindChild);
+        if (icons != IntPtr.Zero) return icons;
 
         IntPtr found = IntPtr.Zero;
         NativeMethods.EnumWindows((window, _) =>
@@ -102,12 +102,38 @@ public sealed class DesktopVisibilityManager
             var ownerClass = new System.Text.StringBuilder(32);
             NativeMethods.GetClassName(window, ownerClass, ownerClass.Capacity);
             if (ownerClass.ToString() != "WorkerW") return true;
-            IntPtr candidate = NativeMethods.FindWindowEx(window, IntPtr.Zero, "SHELLDLL_DefView", null);
+            IntPtr candidate = FindIconListInHost(window, FindChild);
             if (candidate == IntPtr.Zero) return true;
             found = candidate;
             return false;
         }, IntPtr.Zero);
         return found;
+    }
+
+    private static IntPtr FindChild(IntPtr parent, IntPtr after, string className)
+        => NativeMethods.FindWindowEx(parent, after, className, null);
+
+    internal static IntPtr FindIconListInHost(IntPtr host,
+        Func<IntPtr, IntPtr, string, IntPtr> findChild, int depth = 0)
+    {
+        if (host == IntPtr.Zero || depth > 4) return IntPtr.Zero;
+        IntPtr view = findChild(host, IntPtr.Zero, "SHELLDLL_DefView");
+        if (view != IntPtr.Zero)
+        {
+            // Hide only icons. Hiding DefView or its host also affects embedded dynamic
+            // wallpapers. Never fall back to a parent when the icon control is absent.
+            IntPtr icons = findChild(view, IntPtr.Zero, "SysListView32");
+            if (icons != IntPtr.Zero) return icons;
+        }
+
+        // Explorer can place WorkerW beneath Progman instead of at the top level.
+        IntPtr worker = IntPtr.Zero;
+        while ((worker = findChild(host, worker, "WorkerW")) != IntPtr.Zero)
+        {
+            IntPtr icons = FindIconListInHost(worker, findChild, depth + 1);
+            if (icons != IntPtr.Zero) return icons;
+        }
+        return IntPtr.Zero;
     }
 
     private static IEnumerable<IntPtr> Taskbars()
