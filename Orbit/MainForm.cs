@@ -50,11 +50,16 @@ public partial class MainForm : Form
     private bool _regionCaptureActive;
     private bool _cleanupCompleted;
 
-    public MainForm()
+    public MainForm() : this(initializeServices: true) { }
+
+    // Allow layout checks to construct the real UI without installing hooks,
+    // opening the tray, reading user settings or changing the desktop.
+    internal MainForm(bool initializeServices)
     {
         InitializeComponent();
         ApplyVisualStyle();
-        InitializeApp();
+        if (initializeServices) InitializeApp();
+        else LoadConfigToUI();
         AppTheme.Apply(this);
         UpdateCornerColorButton();
     }
@@ -977,6 +982,8 @@ public partial class MainForm : Form
         _headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         _headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
+        _headerPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        lblTitle.AutoSize = false;
         lblTitle.Dock = DockStyle.Fill;
         lblTitle.TextAlign = ContentAlignment.MiddleLeft;
         lblLanguage.Anchor = AnchorStyles.Right;
@@ -985,6 +992,10 @@ public partial class MainForm : Form
         var brand = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
         brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        // An implicit AutoSize row can retain the table's initial preferred height
+        // when translated title text triggers layout. Constrain both header rows
+        // to their allocated space so the centered logo cannot drift or be clipped.
+        brand.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         brand.Controls.Add(new PictureBox { Image = AppBrand.Logo, SizeMode = PictureBoxSizeMode.Zoom,
             Size = new Size(40, 40), Anchor = AnchorStyles.Left, Margin = Padding.Empty, AccessibleName = AppBrand.Name }, 0, 0);
         brand.Controls.Add(lblTitle, 1, 0);

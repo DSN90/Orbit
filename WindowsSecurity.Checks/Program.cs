@@ -7,6 +7,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
         try { RunChecks(args); }
         catch (Exception e) { Console.Error.WriteLine(e.ToString()); Environment.ExitCode = 1; }
     }
@@ -129,6 +132,7 @@ internal static class Program
             Check(restored.GetPixel(2, 4).ToArgb() == Color.Black.ToArgb(), "Saved redaction remains opaque and contains no source pixels in the masked region.");
         }
         finally { Directory.Delete(folder, recursive: true); }
-        Console.WriteLine($"PASS: {checks} Windows startup, branding, native library and screenshot privacy checks.");
+        checks += LayoutChecks.Run();
+        Console.WriteLine($"PASS: {checks} Windows startup, branding, layout, native library and screenshot privacy checks.");
     }
 }
