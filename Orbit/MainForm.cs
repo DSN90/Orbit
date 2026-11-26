@@ -8,6 +8,8 @@ public partial class MainForm : Form
     private static readonly Color TextColor = AppTheme.Text;
     private static readonly Color MutedTextColor = AppTheme.Muted;
     private Config _config = new();
+    private InputHookSettings _inputSettings = InputHookSettings.FromConfig(new Config());
+    private InputHookThread? _inputThread;
     private HotkeyManager? _hotkeyManager;
     private MemoryOptimizer? _memoryOptimizer;
     private MouseClickSimulator? _mouseClickSimulator;
@@ -47,8 +49,8 @@ public partial class MainForm : Form
     private string _appliedSceneName = "";
     private bool _idleShowcaseApplied;
     private bool _loadingUi;
-    private bool _regionCaptureActive;
-    private bool _cleanupCompleted;
+    private volatile bool _regionCaptureActive;
+    private volatile bool _cleanupCompleted;
 
     public MainForm() : this(initializeServices: true) { }
 
@@ -305,11 +307,19 @@ public partial class MainForm : Form
             _windowManager.StopAutoMinimize();
         }
 
-        // 安装鼠标钩子
-        InstallMouseHook();
-
-        // 安装键盘钩子
-        InstallKeyboardHook();
+        Volatile.Write(ref _inputSettings, InputHookSettings.FromConfig(_config));
+        // Create the UI dispatcher before the worker can post shortcut actions.
+        _ = Handle;
+        _inputThread ??= new InputHookThread(() =>
+        {
+            InstallMouseHook();
+            InstallKeyboardHook();
+            if (_mouseHookHandle == IntPtr.Zero || _keyboardHookHandle == IntPtr.Zero)
+            {
+                PostInputAction(() => ShowNotification("输入监听", "快捷键监听启动失败，请重新启动 Orbit。"));
+                throw new InvalidOperationException("Could not install input hooks.");
+            }
+        }, UninstallInputHooks);
     }
 
     private void ApplyMemoryOptimization()
@@ -367,6 +377,27 @@ public partial class MainForm : Form
         }
     }
 
+    private void PostInputAction(Action action)
+    {
+        if (_cleanupCompleted || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke((MethodInvoker)(() =>
+            {
+                if (!_cleanupCompleted && !IsDisposed) action();
+            }));
+        }
+        catch (InvalidOperationException) { } // Window is closing.
+    }
+
+    private void UninstallInputHooks()
+    {
+        if (_mouseHookHandle != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
+        if (_keyboardHookHandle != IntPtr.Zero) NativeMethods.UnhookWindowsHookEx(_keyboardHookHandle);
+        _mouseHookHandle = _keyboardHookHandle = IntPtr.Zero;
+        _pressedKeys.Clear();
+    }
+
     private void InstallMouseHook()
     {
         if (_mouseHookHandle != IntPtr.Zero) return;
@@ -407,8 +438,14 @@ public partial class MainForm : Form
 
     private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        // Mouse moves/wheel/up events take the allocation-free pass-through path.
+        bool buttonDown = wParam == (IntPtr)NativeMethods.WM_LBUTTONDOWN ||
+            wParam == (IntPtr)NativeMethods.WM_MBUTTONDOWN ||
+            wParam == (IntPtr)NativeMethods.WM_RBUTTONDOWN ||
+            wParam == (IntPtr)NativeMethods.WM_XBUTTONDOWN;
+        if (nCode >= 0 && buttonDown && !_cleanupCompleted)
         {
+            InputHookSettings settings = Volatile.Read(ref _inputSettings);
             var hookStruct = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam);
 
             if (_regionCaptureActive)
@@ -416,29 +453,28 @@ public partial class MainForm : Form
                 return NativeMethods.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
             }
 
-            if ((wParam == (IntPtr)NativeMethods.WM_LBUTTONDOWN ||
-                 wParam == (IntPtr)NativeMethods.WM_MBUTTONDOWN ||
-                 wParam == (IntPtr)NativeMethods.WM_RBUTTONDOWN ||
-                 wParam == (IntPtr)NativeMethods.WM_XBUTTONDOWN) &&
-                CheckScreenshotHotkey(wParam, hookStruct))
+            if (CheckScreenshotHotkey(settings, wParam, hookStruct))
             {
                 return (IntPtr)1;
             }
 
             // 右键点击 - 经典菜单
-            if (wParam == (IntPtr)NativeMethods.WM_RBUTTONDOWN && _config.RightClickClassicMenu)
+            if (wParam == (IntPtr)NativeMethods.WM_RBUTTONDOWN && settings.RightClickClassicMenu)
             {
                 IntPtr hWnd = NativeMethods.WindowFromPoint(hookStruct.pt);
                 hWnd = WindowManager.GetRootWindow(hWnd);
-                if (_config.OnlyDesktopTrigger)
+                if (settings.OnlyDesktopTrigger)
                 {
                     if (WindowManager.IsDesktopWindow(hWnd))
                     {
                         // 发送Shift+F10显示经典右键菜单
-                        NativeMethods.keybd_event(0x10, 0, 0, UIntPtr.Zero); // Shift down
-                        NativeMethods.keybd_event(0x79, 0, 0, UIntPtr.Zero); // F10 down
-                        NativeMethods.keybd_event(0x79, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero); // F10 up
-                        NativeMethods.keybd_event(0x10, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero); // Shift up
+                        PostInputAction(() =>
+                        {
+                            NativeMethods.keybd_event(0x10, 0, 0, UIntPtr.Zero); // Shift down
+                            NativeMethods.keybd_event(0x79, 0, 0, UIntPtr.Zero); // F10 down
+                            NativeMethods.keybd_event(0x79, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero); // F10 up
+                            NativeMethods.keybd_event(0x10, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero); // Shift up
+                        });
                     }
                 }
             }
@@ -448,12 +484,12 @@ public partial class MainForm : Form
             {
                 IntPtr hWnd = NativeMethods.WindowFromPoint(hookStruct.pt);
 
-                if (_config.EnableDesktopMiddleButtonSwitch && _desktopVisibilityManager.IsDesktopPoint(hookStruct.pt))
+                if (settings.EnableDesktopMiddleButtonSwitch && _desktopVisibilityManager.IsDesktopPoint(hookStruct.pt))
                 {
-                    BeginInvoke(() =>
+                    PostInputAction(() =>
                     {
-                        if (_config.MiddleClickWallpaperMode || _wallpaperActive) { ToggleWallpaper(); return; }
-                        bool changed = _desktopVisibilityManager.Toggle(_config.HideTaskbarWithDesktop == true);
+                        if (settings.MiddleClickWallpaperMode || _wallpaperActive) { ToggleWallpaper(); return; }
+                        bool changed = _desktopVisibilityManager.Toggle(settings.HideTaskbarWithDesktop == true);
                         if (changed)
                         {
                             ShowNotification("桌面图标", _desktopVisibilityManager.IconsHidden ? "已隐藏" : "已显示");
@@ -463,14 +499,17 @@ public partial class MainForm : Form
                 }
 
                 // 窗口双击置顶 - 对任何窗口有效
-                if (_config.EnableWindowTopMostOnDoubleClick && hWnd != IntPtr.Zero)
+                if (settings.EnableWindowTopMostOnDoubleClick && hWnd != IntPtr.Zero)
                 {
                     if (hWnd == _lastMiddleClickWindow &&
                         (DateTime.Now - _lastMiddleClickTime).TotalMilliseconds < SystemInformation.DoubleClickTime)
                     {
                         // 双击中键切换窗口置顶状态
-                        _windowManager.ToggleWindowTopMost(hWnd);
-                        ShowNotification("窗口置顶", _windowManager.IsWindowTopMost(hWnd) ? "已置顶" : "已取消置顶");
+                        PostInputAction(() =>
+                        {
+                            _windowManager.ToggleWindowTopMost(hWnd);
+                            ShowNotification("窗口置顶", _windowManager.IsWindowTopMost(hWnd) ? "已置顶" : "已取消置顶");
+                        });
                     }
 
                     _lastMiddleClickWindow = hWnd;
@@ -483,16 +522,16 @@ public partial class MainForm : Form
         return NativeMethods.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
     }
 
-    private bool CheckScreenshotHotkey(IntPtr wParam, NativeMethods.MSLLHOOKSTRUCT hookStruct)
+    private bool CheckScreenshotHotkey(InputHookSettings settings, IntPtr wParam, NativeMethods.MSLLHOOKSTRUCT hookStruct)
     {
         // 检查全屏截图
-        if (_config.EnableScreenshotHotkey && IsHotkeyMatch(
-            _config.ScreenshotHotkeyCtrl, _config.ScreenshotHotkeyAlt, _config.ScreenshotHotkeyShift,
-            _config.ScreenshotHotkeyTab, _config.ScreenshotHotkeyWin, _config.ScreenshotHotkeyKeys,
-            _config.ScreenshotHotkeyMouseLeft, _config.ScreenshotHotkeyMouseMiddle, _config.ScreenshotHotkeyMouseRight,
-            _config.ScreenshotHotkeyMouseX1, _config.ScreenshotHotkeyMouseX2, wParam, hookStruct))
+        if (settings.EnableScreenshotHotkey && IsHotkeyMatch(
+            settings.ScreenshotHotkeyCtrl, settings.ScreenshotHotkeyAlt, settings.ScreenshotHotkeyShift,
+            settings.ScreenshotHotkeyTab, settings.ScreenshotHotkeyWin, settings.ScreenshotHotkeyKeys,
+            settings.ScreenshotHotkeyMouseLeft, settings.ScreenshotHotkeyMouseMiddle, settings.ScreenshotHotkeyMouseRight,
+            settings.ScreenshotHotkeyMouseX1, settings.ScreenshotHotkeyMouseX2, wParam, hookStruct))
         {
-            BeginInvoke(() =>
+            PostInputAction(() =>
             {
                 bool copied = ScreenshotHelper.CaptureScreenToClipboard();
                 ShowNotification("全屏截图", copied ? "截图已复制到剪贴板" : "复制失败，请稍后重试");
@@ -500,13 +539,13 @@ public partial class MainForm : Form
             return true;
         }
         // 检查区域截图
-        else if (_config.EnableRegionScreenshotHotkey && IsHotkeyMatch(
-            _config.RegionScreenshotHotkeyCtrl, _config.RegionScreenshotHotkeyAlt, _config.RegionScreenshotHotkeyShift,
-            _config.RegionScreenshotHotkeyTab, _config.RegionScreenshotHotkeyWin, _config.RegionScreenshotHotkeyKeys,
-            _config.RegionScreenshotHotkeyMouseLeft, _config.RegionScreenshotHotkeyMouseMiddle, _config.RegionScreenshotHotkeyMouseRight,
-            _config.RegionScreenshotHotkeyMouseX1, _config.RegionScreenshotHotkeyMouseX2, wParam, hookStruct))
+        else if (settings.EnableRegionScreenshotHotkey && IsHotkeyMatch(
+            settings.RegionScreenshotHotkeyCtrl, settings.RegionScreenshotHotkeyAlt, settings.RegionScreenshotHotkeyShift,
+            settings.RegionScreenshotHotkeyTab, settings.RegionScreenshotHotkeyWin, settings.RegionScreenshotHotkeyKeys,
+            settings.RegionScreenshotHotkeyMouseLeft, settings.RegionScreenshotHotkeyMouseMiddle, settings.RegionScreenshotHotkeyMouseRight,
+            settings.RegionScreenshotHotkeyMouseX1, settings.RegionScreenshotHotkeyMouseX2, wParam, hookStruct))
         {
-            BeginInvoke(() =>
+            PostInputAction(() =>
             {
                 CaptureRegion();
             });
@@ -580,15 +619,16 @@ public partial class MainForm : Form
 
     private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        if (nCode >= 0 && !_cleanupCompleted)
         {
+            InputHookSettings settings = Volatile.Read(ref _inputSettings);
             var hookStruct = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeMethods.KBDLLHOOKSTRUCT>(lParam);
 
             // 跟踪按键状态
             if (wParam == (IntPtr)0x0100 || wParam == (IntPtr)0x0104) // WM_KEYDOWN || WM_SYSKEYDOWN
             {
                 bool firstPress = _pressedKeys.Add(hookStruct.vkCode);
-                if (firstPress && !_regionCaptureActive && CheckKeyboardScreenshotHotkey(hookStruct.vkCode))
+                if (firstPress && !_regionCaptureActive && CheckKeyboardScreenshotHotkey(settings, hookStruct.vkCode))
                 {
                     return (IntPtr)1;
                 }
@@ -604,12 +644,16 @@ public partial class MainForm : Form
             }
 
             // 检查连点切换键
-            if (wParam == (IntPtr)0x0100 && _config.EnableMouseAutoClick && _mouseClickSimulator != null)
+            if (wParam == (IntPtr)0x0100 && settings.EnableMouseAutoClick)
             {
-                if (TryParseKeyCode(_config.AutoClickToggleKey, out uint keyCode) && hookStruct.vkCode == keyCode)
+                if (TryParseKeyCode(settings.AutoClickToggleKey, out uint keyCode) && hookStruct.vkCode == keyCode)
                 {
-                    _mouseClickSimulator.Toggle();
-                    ShowNotification("鼠标连点", _mouseClickSimulator.IsRunning ? "已开启" : "已关闭");
+                    PostInputAction(() =>
+                    {
+                        if (_mouseClickSimulator == null) return;
+                        _mouseClickSimulator.Toggle();
+                        ShowNotification("鼠标连点", _mouseClickSimulator.IsRunning ? "已开启" : "已关闭");
+                    });
                 }
             }
         }
@@ -617,16 +661,16 @@ public partial class MainForm : Form
         return NativeMethods.CallNextHookEx(_keyboardHookHandle, nCode, wParam, lParam);
     }
 
-    private bool CheckKeyboardScreenshotHotkey(uint pressedKey)
+    private bool CheckKeyboardScreenshotHotkey(InputHookSettings settings, uint pressedKey)
     {
-        if (_config.EnableScreenshotHotkey &&
-            !HasMouseButton(_config.ScreenshotHotkeyMouseLeft, _config.ScreenshotHotkeyMouseMiddle,
-                _config.ScreenshotHotkeyMouseRight, _config.ScreenshotHotkeyMouseX1, _config.ScreenshotHotkeyMouseX2) &&
-            IsKeyboardHotkeyMatch(_config.ScreenshotHotkeyCtrl, _config.ScreenshotHotkeyAlt,
-                _config.ScreenshotHotkeyShift, _config.ScreenshotHotkeyTab, _config.ScreenshotHotkeyWin,
-                _config.ScreenshotHotkeyKeys, pressedKey))
+        if (settings.EnableScreenshotHotkey &&
+            !HasMouseButton(settings.ScreenshotHotkeyMouseLeft, settings.ScreenshotHotkeyMouseMiddle,
+                settings.ScreenshotHotkeyMouseRight, settings.ScreenshotHotkeyMouseX1, settings.ScreenshotHotkeyMouseX2) &&
+            IsKeyboardHotkeyMatch(settings.ScreenshotHotkeyCtrl, settings.ScreenshotHotkeyAlt,
+                settings.ScreenshotHotkeyShift, settings.ScreenshotHotkeyTab, settings.ScreenshotHotkeyWin,
+                settings.ScreenshotHotkeyKeys, pressedKey))
         {
-            BeginInvoke(() =>
+            PostInputAction(() =>
             {
                 bool copied = ScreenshotHelper.CaptureScreenToClipboard();
                 ShowNotification("全屏截图", copied ? "截图已复制到剪贴板" : "复制失败，请稍后重试");
@@ -634,14 +678,14 @@ public partial class MainForm : Form
             return true;
         }
 
-        if (_config.EnableRegionScreenshotHotkey &&
-            !HasMouseButton(_config.RegionScreenshotHotkeyMouseLeft, _config.RegionScreenshotHotkeyMouseMiddle,
-                _config.RegionScreenshotHotkeyMouseRight, _config.RegionScreenshotHotkeyMouseX1, _config.RegionScreenshotHotkeyMouseX2) &&
-            IsKeyboardHotkeyMatch(_config.RegionScreenshotHotkeyCtrl, _config.RegionScreenshotHotkeyAlt,
-                _config.RegionScreenshotHotkeyShift, _config.RegionScreenshotHotkeyTab, _config.RegionScreenshotHotkeyWin,
-                _config.RegionScreenshotHotkeyKeys, pressedKey))
+        if (settings.EnableRegionScreenshotHotkey &&
+            !HasMouseButton(settings.RegionScreenshotHotkeyMouseLeft, settings.RegionScreenshotHotkeyMouseMiddle,
+                settings.RegionScreenshotHotkeyMouseRight, settings.RegionScreenshotHotkeyMouseX1, settings.RegionScreenshotHotkeyMouseX2) &&
+            IsKeyboardHotkeyMatch(settings.RegionScreenshotHotkeyCtrl, settings.RegionScreenshotHotkeyAlt,
+                settings.RegionScreenshotHotkeyShift, settings.RegionScreenshotHotkeyTab, settings.RegionScreenshotHotkeyWin,
+                settings.RegionScreenshotHotkeyKeys, pressedKey))
         {
-            BeginInvoke(() =>
+            PostInputAction(() =>
             {
                 CaptureRegion();
             });
@@ -728,18 +772,8 @@ public partial class MainForm : Form
         if (_wallpaperActive) LeaveWallpaper();
         _floatingBar?.Dispose();
 
-        // 卸载钩子
-        if (_mouseHookHandle != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
-            _mouseHookHandle = IntPtr.Zero;
-        }
-
-        if (_keyboardHookHandle != IntPtr.Zero)
-        {
-            NativeMethods.UnhookWindowsHookEx(_keyboardHookHandle);
-            _keyboardHookHandle = IntPtr.Zero;
-        }
+        _inputThread?.Dispose();
+        _inputThread = null;
 
         // 停止各种服务
         _memoryOptimizer?.Stop();
@@ -1324,6 +1358,7 @@ public partial class MainForm : Form
         _desktopVisibilityManager.SetHidden(scene.HideDesktopIcons, scene.HideTaskbar);
         ConfigManager.Save(_config);
         ApplyRoundedCornerMask();
+        Volatile.Write(ref _inputSettings, InputHookSettings.FromConfig(_config));
     }
 
     private void HandleFullscreenCornerMask()

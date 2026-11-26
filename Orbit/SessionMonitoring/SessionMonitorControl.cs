@@ -13,7 +13,7 @@ public sealed class SessionMonitorControl : UserControl
     private readonly CancellationTokenSource _lifetime = new();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 2000 };
     private readonly System.Windows.Forms.Timer _settingsTimer = new() { Interval = 600 };
-    private readonly DataGridView _grid = new();
+    private readonly DataGridView _grid = new BufferedSessionGrid();
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label _selected = new() { AutoSize = true, Dock = DockStyle.Fill };
     private readonly Label _context = new() { AutoSize = true, Dock = DockStyle.Fill };
@@ -31,6 +31,10 @@ public sealed class SessionMonitorControl : UserControl
     private IReadOnlyList<SessionSnapshot> _sessions = Array.Empty<SessionSnapshot>();
     private Task? _runningScan;
     private bool _refreshing, _updatingGrid;
+    private SessionSnapshot? _renderedSession;
+    private bool _detailsRendered;
+    private int _renderedWarning, _renderedCritical;
+    private string _pendingStatus = "";
 
     public SessionMonitorControl(Config config, Action save, Action? openFloatingBar = null, bool publishSelection = true)
     {
@@ -58,7 +62,7 @@ public sealed class SessionMonitorControl : UserControl
         ConfigureGrid();
         BuildMetrics();
         _contextTrack.Controls.Add(_contextFill);
-        _contextTrack.SizeChanged += (_, _) => RenderSelected();
+        _contextTrack.SizeChanged += (_, _) => ResizeContextFill();
         var details = new TableLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 1, RowCount = 5, Padding = new Padding(8) };
         details.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 4; i++) details.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -85,8 +89,8 @@ public sealed class SessionMonitorControl : UserControl
         root.Controls.Add(details, 0, 4);
         Controls.Add(root);
         _timer.Tick += (_, _) => { if (Visible) BeginRefresh(); };
-        Load += (_, _) => { _timer.Start(); BeginRefresh(); };
-        VisibleChanged += (_, _) => { if (Visible && IsHandleCreated) BeginRefresh(); };
+        Load += (_, _) => UpdateRefreshState();
+        VisibleChanged += (_, _) => UpdateRefreshState();
         RenderSelected();
         AppTheme.Apply(this);
     }
@@ -111,7 +115,7 @@ public sealed class SessionMonitorControl : UserControl
         _grid.RowTemplate.Height = 30;
         _grid.Columns[0].FillWeight = 60;
         _grid.Columns[1].FillWeight = 180;
-        _grid.SelectionChanged += (_, _) => { if (!_updatingGrid) RenderSelected(); };
+        _grid.CurrentCellChanged += (_, _) => { if (!_updatingGrid) RenderSelected(); };
         _grid.CellClick += (_, e) => { if (e.RowIndex >= 0) _followLatest.Checked = false; };
     }
 
@@ -191,9 +195,19 @@ public sealed class SessionMonitorControl : UserControl
         return Path.Combine(string.IsNullOrWhiteSpace(home) ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude") : home, "projects");
     }
 
+    private void UpdateRefreshState()
+    {
+        if (!IsHandleCreated || _lifetime.IsCancellationRequested) return;
+        _timer.Enabled = Visible;
+        if (!Visible) return;
+        _status.Text = _pendingStatus;
+        UpdateGrid();
+        BeginRefresh();
+    }
+
     private void BeginRefresh()
     {
-        if (_refreshing || _lifetime.IsCancellationRequested) return;
+        if (!Visible || _refreshing || _lifetime.IsCancellationRequested) return;
         _runningScan = RefreshAsync();
     }
 
@@ -211,13 +225,18 @@ public sealed class SessionMonitorControl : UserControl
             _sessions = result.Sessions;
             string sources = string.Join(" | ", result.Sources.Select(source =>
                 $"{(source.Provider == AgentProvider.Codex ? "Codex" : "Claude Code")}: {(source.Error ?? T("已连接", "Connected"))}"));
-            _status.Text = $"{sources}  ·  {T("会话", "Sessions")}: {_sessions.Count}  ·  {DateTime.Now:HH:mm:ss}";
-            UpdateGrid();
+            _pendingStatus = $"{sources}  ·  {T("会话", "Sessions")}: {_sessions.Count}  ·  {DateTime.Now:HH:mm:ss}";
+            // A scan can finish after switching pages. Keep the data, not hidden UI work.
+            if (Visible) { _status.Text = _pendingStatus; UpdateGrid(); }
         }
         catch (OperationCanceledException) { }
         catch (Exception e)
         {
-            if (!IsDisposed) _status.Text = T("监测读取失败：", "Monitor read failed: ") + e.Message;
+            if (!IsDisposed)
+            {
+                _pendingStatus = T("监测读取失败：", "Monitor read failed: ") + e.Message;
+                if (Visible) _status.Text = _pendingStatus;
+            }
         }
         finally { _refreshing = false; }
     }
@@ -227,28 +246,74 @@ public sealed class SessionMonitorControl : UserControl
         string? selectedPath = SelectedSnapshot()?.FilePath;
         if (_followLatest.Checked) selectedPath = _sessions.FirstOrDefault(session => !session.IsSubagent)?.FilePath;
         int scrollRow = _grid.FirstDisplayedScrollingRowIndex;
+        string? scrollPath = scrollRow >= 0 ? (_grid.Rows[scrollRow].Tag as SessionSnapshot)?.FilePath : null;
+        int column = _grid.CurrentCell?.ColumnIndex ?? 0;
+        bool changed = false;
         _updatingGrid = true;
+        _grid.SuspendLayout();
         try
         {
-            _grid.Rows.Clear();
+            var rows = _grid.Rows.Cast<DataGridViewRow>().ToDictionary(
+                row => ((SessionSnapshot)row.Tag!).FilePath, StringComparer.OrdinalIgnoreCase);
+            var paths = _sessions.Select(session => session.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in rows)
+                if (!paths.Contains(pair.Key)) { _grid.Rows.Remove(pair.Value); changed = true; }
+
+            var ordered = new List<DataGridViewRow>(_sessions.Count);
             foreach (SessionSnapshot session in _sessions)
             {
+                if (!rows.TryGetValue(session.FilePath, out DataGridViewRow? row))
+                {
+                    row = _grid.Rows[_grid.Rows.Add()];
+                    changed = true;
+                }
+                ordered.Add(row);
                 string project = session.ProjectDirectory.Length > 0 ? session.ProjectDirectory : session.SessionId;
-                int index = _grid.Rows.Add(session.Provider == AgentProvider.Codex ? "Codex" : "Claude Code", project,
-                    session.Model, FormatTokens(session.TotalUsage?.Total), ContextText(session), session.UpdatedAt?.ToLocalTime().ToString("MM-dd HH:mm:ss") ?? "—");
-                DataGridViewRow row = _grid.Rows[index];
+                string[] values = { session.Provider == AgentProvider.Codex ? "Codex" : "Claude Code", project,
+                    session.Model, FormatTokens(session.TotalUsage?.Total), ContextText(session),
+                    session.UpdatedAt?.ToLocalTime().ToString("MM-dd HH:mm:ss") ?? "—" };
+                for (int i = 0; i < values.Length; i++)
+                    if (!Equals(row.Cells[i].Value, values[i])) { row.Cells[i].Value = values[i]; changed = true; }
                 row.Tag = session;
-                row.Cells[1].ToolTipText = session.SessionId + Environment.NewLine + session.FilePath;
-                row.Cells[4].Style.ForeColor = AlertColor(session.GetAlert(_config.SessionMonitorWarningPercent, _config.SessionMonitorCriticalPercent));
-                if (session.FilePath == selectedPath) row.Selected = true;
+                string tooltip = session.SessionId + Environment.NewLine + session.FilePath;
+                if (row.Cells[1].ToolTipText != tooltip) row.Cells[1].ToolTipText = tooltip;
+                Color color = AlertColor(session.GetAlert(_config.SessionMonitorWarningPercent, _config.SessionMonitorCriticalPercent));
+                if (row.Cells[4].Style.ForeColor != color) row.Cells[4].Style.ForeColor = color;
             }
-            DataGridViewRow? selected = _grid.Rows.Cast<DataGridViewRow>().FirstOrDefault(row => ((SessionSnapshot)row.Tag!).FilePath == selectedPath);
-            if (selected != null) { _grid.CurrentCell = selected.Cells[0]; selected.Selected = true; }
-            else if (_grid.Rows.Count > 0) _grid.CurrentCell = _grid.Rows[0].Cells[0];
-            if (!_followLatest.Checked && scrollRow >= 0 && scrollRow < _grid.Rows.Count) _grid.FirstDisplayedScrollingRowIndex = scrollRow;
+            if (_grid.SortedColumn is { } sorted)
+            {
+                if (changed) _grid.Sort(sorted, _grid.SortOrder == SortOrder.Descending
+                    ? System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending);
+            }
+            else
+            {
+                // Follow service order without destroying rows or resetting the grid.
+                for (int i = 0; i < ordered.Count; i++)
+                    if (_grid.Rows[i] != ordered[i]) { _grid.Rows.Remove(ordered[i]); _grid.Rows.Insert(i, ordered[i]); }
+            }
+            DataGridViewRow? selected = ordered.FirstOrDefault(row =>
+                string.Equals(((SessionSnapshot)row.Tag!).FilePath, selectedPath, StringComparison.OrdinalIgnoreCase));
+            selected ??= _grid.Rows.Count > 0 ? _grid.Rows[0] : null;
+            if (selected != null)
+            {
+                if (_grid.CurrentCell != selected.Cells[column]) _grid.CurrentCell = selected.Cells[column];
+                if (!selected.Selected) selected.Selected = true;
+            }
+            if (!_followLatest.Checked && scrollRow >= 0 && _grid.Rows.Count > 0)
+            {
+                DataGridViewRow? anchor = ordered.FirstOrDefault(row =>
+                    string.Equals(((SessionSnapshot)row.Tag!).FilePath, scrollPath, StringComparison.OrdinalIgnoreCase));
+                int target = anchor?.Index ?? Math.Min(scrollRow, _grid.Rows.Count - 1);
+                if (_grid.FirstDisplayedScrollingRowIndex != target) _grid.FirstDisplayedScrollingRowIndex = target;
+            }
         }
-        finally { _updatingGrid = false; }
+        finally { _grid.ResumeLayout(); _updatingGrid = false; }
         RenderSelected();
+    }
+
+    private sealed class BufferedSessionGrid : DataGridView
+    {
+        public BufferedSessionGrid() => DoubleBuffered = true;
     }
 
     private SessionSnapshot? SelectedSnapshot() => _grid.CurrentRow?.Tag as SessionSnapshot;
@@ -256,6 +321,14 @@ public sealed class SessionMonitorControl : UserControl
     private void RenderSelected()
     {
         SessionSnapshot? session = SelectedSnapshot();
+        ResizeContextFill();
+        if (_detailsRendered && Equals(_renderedSession, session) &&
+            _renderedWarning == _config.SessionMonitorWarningPercent &&
+            _renderedCritical == _config.SessionMonitorCriticalPercent) return;
+        _renderedSession = session;
+        _detailsRendered = true;
+        _renderedWarning = _config.SessionMonitorWarningPercent;
+        _renderedCritical = _config.SessionMonitorCriticalPercent;
         if (session is null)
         {
             _selected.Text = T("等待会话日志；可在“数据源与容量”选择目录。", "Waiting for session logs. Configure directories under Sources & Capacity.");
@@ -268,7 +341,7 @@ public sealed class SessionMonitorControl : UserControl
         if (_publishSelection) SessionSelectionState.CurrentFilePath = session.FilePath;
         _context.Text = T("上下文快照（最近请求输入＋输出）：", "Context snapshot (latest request input + output): ") + ContextText(session);
         _contextFill.BackColor = AlertColor(session.GetAlert(_config.SessionMonitorWarningPercent, _config.SessionMonitorCriticalPercent));
-        _contextFill.Width = (int)(_contextTrack.ClientSize.Width * Math.Clamp(session.ContextRatio ?? 0, 0, 1));
+
         _values["total"].Text = FormatTokens(session.TotalUsage?.Total) + (session.IsReadingHistory ? T("（读取中）", " (loading)") : "");
         _values["last"].Text = FormatTokens(session.LastUsage?.Total) + (session.LastUsage is null ? "" : session.LastUsageIsTurn ? T(" / 本轮", " / turn") : T(" / 请求", " / request"));
         _values["cache"].Text = session.LastUsage?.CacheHitRate is double hit ? hit.ToString("P1", CultureInfo.InvariantCulture) : "—";
@@ -297,6 +370,12 @@ public sealed class SessionMonitorControl : UserControl
         notes.Add(T("每 2 秒增量读取，每 10 秒发现新会话；每种工具显示最近 40 份日志。窗口不等于会话，列表支持手动选择并固定。", "Incremental refresh: 2s; discovery: 10s; latest 40 logs per provider. Windows do not uniquely identify sessions; choose and pin a session manually."));
         string text = string.Join(Environment.NewLine, notes);
         if (_notes.Text != text) _notes.Text = text;
+    }
+
+    private void ResizeContextFill()
+    {
+        int width = (int)(_contextTrack.ClientSize.Width * Math.Clamp(SelectedSnapshot()?.ContextRatio ?? 0, 0, 1));
+        if (_contextFill.Width != width) _contextFill.Width = width;
     }
 
     private string ContextText(SessionSnapshot session)

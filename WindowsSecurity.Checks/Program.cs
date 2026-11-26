@@ -132,7 +132,8 @@ internal static class Program
             Check(restored.GetPixel(2, 4).ToArgb() == Color.Black.ToArgb(), "Saved redaction remains opaque and contains no source pixels in the masked region.");
         }
         finally { Directory.Delete(folder, recursive: true); }
+        checks += RefreshChecks.Run();
         checks += LayoutChecks.Run();
-        Console.WriteLine($"PASS: {checks} Windows startup, branding, layout, native library and screenshot privacy checks.");
+        Console.WriteLine($"PASS: {checks} Windows startup, branding, layout, input/refresh, native library and screenshot privacy checks.");
     }
 }
