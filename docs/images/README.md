@@ -6,10 +6,10 @@
 
 | 图片 | 内容 |
 | --- | --- |
-| [session-monitor.png](session-monitor.png) | 真实主窗口控件、合成的 Codex / Claude Code 会话与绿黄红示例 |
 | [desktop-settings.png](desktop-settings.png) | 桌面设置和截图配置；演示使用 Alt + 侧键，非全新安装默认值 |
 | [floating-ball.png](floating-ball.png) | 真实悬浮球和详情控件的组合说明图，外侧添加交互说明；球按 88px 绘制 |
 | [ball-customization.png](ball-customization.png) | 自定义字段、顺序、外观、轮播及提醒设置 |
+| [session-monitor.png](session-monitor.png) | 真实主窗口控件、合成的 Codex / Claude Code 会话与绿黄红示例 |
 
 ## 来源与隐私
 
