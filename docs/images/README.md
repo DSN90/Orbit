@@ -11,6 +11,8 @@
 | [ball-customization.png](ball-customization.png) | 自定义字段、顺序、外观、轮播及提醒设置 |
 | [session-monitor.png](session-monitor.png) | 真实主窗口控件、合成的 Codex / Claude Code 会话与绿黄红示例 |
 
+英文文档使用对应的 `.en.png` 图片，来自同一批合成数据与英文界面控件。
+
 ## 来源与隐私
 
 - 对应应用版本：**1.2.3**。
@@ -26,6 +28,7 @@
 
 ```powershell
 dotnet run --project .\tools\Documentation.Capture\Documentation.Capture.csproj -c Release -- docs/images
+dotnet run --project .\tools\Documentation.Capture\Documentation.Capture.csproj -c Release -- docs/images --english
 ```
 
 工具仅用于文档，不随 `release/Orbit.exe` 自动运行，也不是应用中的新功能。它使用 UI-only 主窗体入口，不启动全局监听、开机自启、截图或壁纸修改；会话读取指向随机的不存在目录，小球不显示到桌面以避免启动前台窗口监测。构造主功能中心时仍可能读取未展示页面的本机历史 / 诊断元数据；这些控件不纳入图像，新增截图页面前需重新审查数据范围。
@@ -33,3 +36,9 @@ dotnet run --project .\tools\Documentation.Capture\Documentation.Capture.csproj 
 `DrawToBitmap` 的打印路径与实际屏幕绘制有所不同，工具使用应用自身的标签页绘制方法补全深色标签栏；系统原生控件主题、字体和 DPI 仍可能有差异。生成后应逐张目视检查，不能仅因工具返回成功就发布。
 
 图片位于仓库内，首页以相对路径引用，无需第三方图床或外部徽章服务。图片与工具代码遵循仓库的 [MIT 许可证](../../LICENSE)。
+
+## English
+
+Chinese and English previews are rendered from the same production controls with fixed synthetic sessions. Files ending in `.en.png` use English UI labels. These are documentation illustrations, not captures of a user's desktop. Paths under `C:\OrbitDemo`, `demo-*` identifiers, and metric values are examples. No real conversations, account details, or screenshot history are included.
+
+Use the commands above to regenerate each language. The renderer does not initialize production hooks, startup changes, or screen capture. Undisplayed history/diagnostic controls may still read local metadata during construction and must not be added to public illustrations without further isolation. Inspect all resulting images before publishing.

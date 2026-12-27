@@ -10,7 +10,10 @@
 
 `v1.2.3` · `Windows 10 / 11 x64` · `.NET 10 Desktop Runtime` · `MIT 开源`
 
-**[下载 Orbit.exe](https://gitee.com/dsn-kg/orbit/raw/main/release/Orbit.exe)**
+**简体中文 | [English](README.en.md)**
+
+**[GitHub 下载 Orbit.exe](https://github.com/DSN90/Orbit/raw/refs/heads/main/release/Orbit.exe)**
+｜ [Gitee 下载](https://gitee.com/dsn-kg/orbit/raw/main/release/Orbit.exe)
 ｜ [查看发布文件](release/)
 ｜ [快速上手](docs/GETTING_STARTED.md)
 ｜ [完整功能与菜单手册](docs/USER_GUIDE.md)
@@ -80,7 +83,7 @@ Orbit 是一款 Windows 桌面工具，提供桌面图标与任务栏显隐、�
 
 ### 2. 下载程序
 
-下载 **[release/Orbit.exe](https://gitee.com/dsn-kg/orbit/raw/main/release/Orbit.exe)**，放在方便保留的位置，双击运行。若链接在浏览器中打开的是仓库页，可进入 [release 目录](release/) 选择 `Orbit.exe` 的下载入口。
+下载 **[GitHub 版 Orbit.exe](https://github.com/DSN90/Orbit/raw/refs/heads/main/release/Orbit.exe)**，或使用 [Gitee 下载入口](https://gitee.com/dsn-kg/orbit/raw/main/release/Orbit.exe)，放在方便保留的位置，双击运行。若链接在浏览器中打开的是仓库页，可进入 [release 目录](release/) 选择 `Orbit.exe` 的下载入口。
 
 仓库同时提供**源码和打包程序**：直接使用可下载 EXE；二次开发可克隆仓库或下载源码。无需以管理员身份启动 Orbit。
 
@@ -242,8 +245,8 @@ Get-FileHash .\Orbit.exe -Algorithm SHA256
 需要 Windows 与 [.NET 10 SDK](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。克隆后在仓库根目录执行：
 
 ```powershell
-git clone https://gitee.com/dsn-kg/orbit.git
-cd orbit
+git clone https://github.com/DSN90/Orbit.git
+cd Orbit
 
 dotnet build .\Orbit\Orbit.csproj -c Release
 dotnet run --project .\SessionMonitor.Checks\SessionMonitor.Checks.csproj -c Release
@@ -266,9 +269,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Publish.ps1
 | `docs/` | 上手指南、常见问题及界面图片 |
 | `release/` | 打包程序、校验值与运行说明 |
 
+## 仓库与文档
+
+源码和发布文件分别托管于 [GitHub](https://github.com/DSN90/Orbit) 与 [Gitee](https://gitee.com/dsn-kg/orbit)。两个平台的同步由维护者执行，并非自动镜像。
+
+| 文档 | 简体中文 | English |
+| --- | --- | --- |
+| 项目介绍 | [首页](README.md) | [Overview](README.en.md) |
+| 安装与初始配置 | [快速上手](docs/GETTING_STARTED.md) | [Getting started](docs/GETTING_STARTED.en.md) |
+| 功能与菜单 | [使用手册](docs/USER_GUIDE.md) | [User guide](docs/USER_GUIDE.en.md) |
+| 默认与自定义快捷键 | [快捷键指南](docs/HOTKEYS.md) | [Hotkeys](docs/HOTKEYS.en.md) |
+| 故障排查 | [常见问题](docs/FAQ.md) | [FAQ](docs/FAQ.en.md) |
+| 更新记录 | [更新日志](CHANGELOG.md) | [Changelog](CHANGELOG.en.md) |
+| 安全与隐私 | [安全说明](SECURITY.md) | [Security](SECURITY.en.md) |
+| 参与开发 | [贡献指南](CONTRIBUTING.md) | [Contributing](CONTRIBUTING.en.md) |
+
 ## 问题反馈与参与开发
 
-欢迎提交 [Gitee Issue](https://gitee.com/dsn-kg/orbit/issues) 或改进代码。反馈时请附上版本、Windows 版本、显示缩放、复现步骤及预期 / 实际结果；**先遮盖会话内容、个人路径、密钥和账号信息**，不要直接上传整份真实会话日志。
+欢迎提交 [GitHub Issue](https://github.com/DSN90/Orbit/issues) 或 [Gitee Issue](https://gitee.com/dsn-kg/orbit/issues) 或改进代码。反馈时请附上版本、Windows 版本、显示缩放、复现步骤及预期 / 实际结果；**先遮盖会话内容、个人路径、密钥和账号信息**，不要直接上传整份真实会话日志。
 
 开发与贡献流程见 [贡献指南](CONTRIBUTING.md)。源码使用 [MIT 许可证](LICENSE)，可以下载、学习、修改和再分发，请保留许可证及版权声明。
 

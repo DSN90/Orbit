@@ -1,5 +1,7 @@
 # 常见问题与排查
 
+[English](FAQ.en.md)
+
 [返回项目首页](../README.md) · [快速上手](GETTING_STARTED.md) · [完整菜单手册](USER_GUIDE.md) · [快捷键设置](HOTKEYS.md) · [安全与隐私](../SECURITY.md)
 
 ## 桌面图标隐藏与动态壁纸兼容性
@@ -108,4 +110,4 @@
 
 - 备份：到“配置与维护”导出或备份配置；导出配置可能含本机路径和规则，不要直接公开。
 - 不再使用：关闭开机自启，从托盘退出，再删除程序。配置与图片是否删除由你决定。
-- 提交问题：使用 [Gitee Issues](https://gitee.com/dsn-kg/orbit/issues)，按 [贡献指南](../CONTRIBUTING.md) 提供必要信息；先脱敏，不要上传密钥、账号、私人图片或完整对话。
+- 提交问题：使用 [GitHub Issues](https://github.com/DSN90/Orbit/issues) 或 [Gitee Issues](https://gitee.com/dsn-kg/orbit/issues)，按 [贡献指南](../CONTRIBUTING.md) 提供必要信息；先脱敏，不要上传密钥、账号、私人图片或完整对话。

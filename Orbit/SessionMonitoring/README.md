@@ -1,5 +1,7 @@
 # Codex / Claude Code 会话监测
 
+[English: session monitoring](../../docs/USER_GUIDE.en.md#3-session-monitoring)
+
 [返回首页](../../README.md) · [完整菜单手册](../../docs/USER_GUIDE.md) · [快捷键设置](../../docs/HOTKEYS.md)
 
 入口：主窗口 → 会话监测，或托盘菜单 → 会话监测。主窗口中可直接切换“桌面设置”和其他功能页面，无需打开或关闭另一个功能窗口。可按需打开独立置顶监测窗口（不会锁定主窗口）；点击会话行后固定选择，勾选“跟随最近更新的会话”恢复自动跟随。

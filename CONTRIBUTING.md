@@ -1,12 +1,14 @@
 # 贡献指南
 
+[English](CONTRIBUTING.en.md)
+
 [返回首页](README.md) · [常见问题](docs/FAQ.md) · [安全说明](SECURITY.md)
 
 欢迎修复兼容问题、改善界面、补充脱敏测试样例或完善说明。请优先保持程序轻量、按普通用户权限运行，以及本地只读会话监测的边界。
 
 ## 提交问题时需要的信息
 
-请在 [Gitee Issues](https://gitee.com/dsn-kg/orbit/issues) 使用下面的结构：
+请在 [GitHub Issues](https://github.com/DSN90/Orbit/issues) 或 [Gitee Issues](https://gitee.com/dsn-kg/orbit/issues) 使用下面的结构：
 
 ```text
 Orbit 版本：

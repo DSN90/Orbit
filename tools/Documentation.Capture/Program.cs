@@ -14,6 +14,7 @@ internal static class Program
     private static readonly Color Muted = Color.FromArgb(151, 170, 196);
     private static readonly Color Accent = Color.FromArgb(147, 197, 253);
     private static string _output = "";
+    private static bool _english;
 
     [STAThread]
     private static void Main(string[] args)
@@ -22,10 +23,12 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         _output = Path.GetFullPath(args.Length > 0 ? args[0] : "docs/images");
+        _english = args.Skip(1).Contains("--english", StringComparer.OrdinalIgnoreCase);
         Directory.CreateDirectory(_output);
         string empty = Path.Combine(Path.GetTempPath(), "Orbit-docs-no-logs-" + Guid.NewGuid().ToString("N"));
         var config = new Config
         {
+            Language = _english ? "English" : "中文",
             CodexSessionLogDirectory = empty,
             ClaudeSessionLogDirectory = empty,
             ScreenshotHotkeyTab = false, ScreenshotHotkeyAlt = true,
@@ -62,7 +65,8 @@ internal static class Program
         if (Field<Task?>(monitor, "_runningScan") is { IsCompleted: false }) throw new TimeoutException("Empty-source scan did not finish.");
         Field<System.Windows.Forms.Timer>(monitor, "_timer").Stop();
         Set(monitor, "_sessions", sessions);
-        Set(monitor, "_pendingStatus", "Codex: 已连接 | Claude Code: 已连接  ·  会话: 4  ·  演示数据 / DEMO");
+        Set(monitor, "_pendingStatus", T("Codex: 已连接 | Claude Code: 已连接  ·  会话: 4  ·  演示数据 / DEMO",
+            "Codex: Connected | Claude Code: Connected  ·  Sessions: 4  ·  DEMO DATA"));
         Field<Label>(monitor, "_status").Text = Field<string>(monitor, "_pendingStatus");
         Invoke(monitor, "UpdateGrid");
         using (var image = Capture(root)) Save(image, "session-monitor.png");
@@ -87,8 +91,8 @@ internal static class Program
         Invoke(ball, "RenderBar");
         using var ballImage = Capture(ball);
         using var details = new FloatingBallDetailsForm(() => { }, () => { });
-        details.Render("Codex · OrbitDemo · 固定", sessions[0], config.SessionFloatingBar.VisibleFields,
-            false, false, 10, "演示会话，不读取真实日志", "");
+        details.Render(T("Codex · OrbitDemo · 固定", "Codex · OrbitDemo · Pinned"), sessions[0], config.SessionFloatingBar.VisibleFields,
+            _english, false, 10, T("演示会话，不读取真实日志", "Synthetic session; no private log content"), "");
         Prepare(details, details.ClientSize); details.Show(); Application.DoEvents();
         using var detailsImage = Capture(details);
         ComposeBall(ball, ballImage, detailsImage, sessions);
@@ -168,15 +172,16 @@ internal static class Program
     {
         using var image = new Bitmap(1100, 700);
         using var g = Graphics.FromImage(image); g.Clear(Canvas); g.SmoothingMode = SmoothingMode.AntiAlias;
-        Draw(g, "轻轻一点，展开会话全貌", 40, 34, 26, Text, true);
-        Draw(g, "真实悬浮球 / 详情控件 · 演示数据 · 小球按原始 88px 绘制", 42, 84, 11, Muted);
+        Draw(g, T("轻轻一点，展开会话全貌", "Floating ball and session details"), 40, 34, 26, Text, true);
+        Draw(g, T("真实悬浮球 / 详情控件 · 演示数据 · 小球按原始 88px 绘制",
+            "Production controls · Synthetic data · Ball rendered at 88px"), 42, 84, 11, Muted);
         g.DrawImageUnscaled(ballImage, 78, 166);
-        Draw(g, "轮播显示", 200, 164, 15, Text, true);
-        Draw(g, "默认 5 秒 · 可设 1～30 秒", 200, 200, 11, Muted);
-        Draw(g, "左键展开 / 收起", 70, 300, 15, Accent, true);
-        Draw(g, "拖动移动 · 右键设置", 70, 340, 12, Muted);
-        Draw(g, "颜色提示上下文压力", 70, 420, 15, Text, true);
-        var states = new[] { ("正常", 0.4), ("黄线", 0.74), ("红线", 0.92) };
+        Draw(g, T("轮播显示", "Rotating metrics"), 200, 164, 15, Text, true);
+        Draw(g, T("默认 5 秒 · 可设 1～30 秒", "Default 5s · Range 1–30s"), 200, 200, 11, Muted);
+        Draw(g, T("左键展开 / 收起", "Click to expand / collapse"), 70, 300, 15, Accent, true);
+        Draw(g, T("拖动移动 · 右键设置", "Drag to move · Right-click to configure"), 70, 340, 12, Muted);
+        Draw(g, T("颜色提示上下文压力", "Context usage thresholds"), 70, 420, 15, Text, true);
+        var states = new[] { (T("正常", "Normal"), 0.4), (T("黄线", "Warning"), 0.74), (T("红线", "Critical"), 0.92) };
         for (int i = 0; i < states.Length; i++)
         {
             Set(ball, "_selected", sessions[0] with { ContextUsed = (long)(128000 * states[i].Item2) });
@@ -185,11 +190,11 @@ internal static class Program
             g.DrawImageUnscaled(sample, 70 + i * 136, 474);
             Draw(g, states[i].Item1, 95 + i * 136, 578, 11, Muted);
         }
-        Draw(g, "点击后展开的完整指标", 590, 112, 11, Accent);
+        Draw(g, T("点击后展开的完整指标", "Expanded selected metrics"), 590, 112, 11, Accent);
         using (var border = new Pen(Color.FromArgb(62, 79, 100)))
             g.DrawRectangle(border, 582, 137, detailsImage.Width + 16, detailsImage.Height + 16);
         g.DrawImageUnscaled(detailsImage, 590, 145);
-        Draw(g, "显示内容、顺序、大小与间隔均可自定义", 70, 636, 11, Muted);
+        Draw(g, T("显示内容、顺序、大小与间隔均可自定义", "Custom fields, order, size and rotation interval"), 70, 636, 11, Muted);
         Save(image, "floating-ball.png");
     }
 
@@ -199,7 +204,9 @@ internal static class Program
         using var brush = new SolidBrush(color); g.DrawString(text, font, brush, x, y);
     }
 
-    private static void Save(Bitmap image, string name) => image.Save(Path.Combine(_output, name), ImageFormat.Png);
+    private static string T(string chinese, string english) => _english ? english : chinese;
+    private static void Save(Bitmap image, string name) => image.Save(Path.Combine(_output,
+        _english ? Path.GetFileNameWithoutExtension(name) + ".en.png" : name), ImageFormat.Png);
     private static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, Private)!.GetValue(owner)!;
     private static void Set(object owner, string name, object value) => owner.GetType().GetField(name, Private)!.SetValue(owner, value);
     private static object? Invoke(object owner, string name) => owner.GetType().GetMethod(name, Private)!.Invoke(owner, null);

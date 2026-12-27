@@ -1,5 +1,7 @@
 # 安全与隐私说明
 
+[English](SECURITY.en.md)
+
 适用版本：Orbit 1.2.3，Windows x64 / .NET 10。
 
 这份说明基于源码审查和自动检查，明确说明应用的行为及验证范围；它不是安全认证，也不保证软件没有漏洞。
@@ -53,4 +55,4 @@
 
 ## 报告问题
 
-请在 [Gitee Issues](https://gitee.com/dsn-kg/orbit/issues) 提供受影响版本、可脱敏的复现步骤和预期 / 实际行为。公开内容中不要粘贴 API 密钥、私密截图、完整会话日志或个人配置。涉及可利用漏洞时先提供最少必要信息，避免公开敏感材料。
+请在 [GitHub Issues](https://github.com/DSN90/Orbit/issues) 或 [Gitee Issues](https://gitee.com/dsn-kg/orbit/issues) 提供受影响版本、可脱敏的复现步骤和预期 / 实际行为。公开内容中不要粘贴 API 密钥、私密截图、完整会话日志或个人配置。涉及可利用漏洞时先提供最少必要信息，避免公开敏感材料。

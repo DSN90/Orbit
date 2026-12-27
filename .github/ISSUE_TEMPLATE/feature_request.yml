@@ -1,0 +1,23 @@
+name: "Feature request / 功能建议"
+description: "Describe the use case and expected interaction / 说明使用场景与预期操作"
+title: "[Feature] "
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: "Use case / 使用场景"
+      description: "Describe the problem rather than private session contents. / 说明要解决的问题，无需提供私人会话内容。"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed behavior / 预期功能"
+      description: "Relevant menu, defaults, and interaction if applicable. / 可说明菜单入口、默认值及交互方式。"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives and impact / 替代方案与影响"
+      description: "Consider input responsiveness, privacy, and resource usage. / 可说明对输入响应、隐私和资源占用的影响。"

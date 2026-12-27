@@ -1,5 +1,7 @@
 # Orbit 快速上手
 
+[English](GETTING_STARTED.en.md)
+
 [返回项目首页](../README.md) · [完整菜单手册](USER_GUIDE.md) · [默认与自定义快捷键](HOTKEYS.md) · [常见问题](FAQ.md) · [会话监测说明](../Orbit/SessionMonitoring/README.md)
 
 本文介绍程序安装、桌面配置、悬浮球与会话监测的基本操作。直接使用发布程序无需安装 Git，也无需申请模型 API 密钥。

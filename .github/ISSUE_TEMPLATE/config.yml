@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Documentation / 使用文档"
+    url: "https://github.com/DSN90/Orbit#readme"
+    about: "Chinese and English setup, menu and shortcut guides / 中英文安装、菜单与快捷键说明"
+  - name: "Security and privacy / 安全与隐私"
+    url: "https://github.com/DSN90/Orbit/security/policy"
+    about: "Read before reporting security-sensitive issues / 提交安全敏感问题前请阅读"
